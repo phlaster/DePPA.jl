@@ -6,7 +6,7 @@ description: Use when raising test coverage of a Julia package toward 95%+ or in
 # Coverage workflow (Julia packages)
 
 1. Run the test suite with coverage enabled:
-   `julia --project=. -e 'using Pkg; Pkg.test(; coverage=true)'`.
+   `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test(; coverage=true)'`.
    This leaves per-file coverage artifacts (`src/*.jl.*.cov`, or similarly
    named `.cov` files) in the package tree. Find them with
    `find . -name '*.jl.*.cov' -o -name '*.cov'` and remove stale ones before

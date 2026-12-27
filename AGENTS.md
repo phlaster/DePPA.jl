@@ -56,10 +56,14 @@ repository and fix this file in the same commit.
   only — it must never be committed.
 - A needed SeqFold change is a coordinated cross-package task: land it in
   SeqFold first, then update DePPA's compat and `test/test_seqfold.jl`, with
-  explicit user approval.
+  explicit user approval. Before editing `SeqFoldExt.jl`, inspect SeqFold's
+  current public API instead of assuming old helper functions still exist.
 - Keep the public API and the MSA show styles (`:bw`, `:polymorf`, `:allcolors`)
   stable; use `ArgumentError`/`DomainError`/`DimensionMismatch` consistently with
   existing tests.
+- Use `isnothing(x)` / `!isnothing(x)` rather than `=== nothing`; apply
+  `@inbounds` to proven blocks of code rather than isolated commands. All
+  user-facing docs, README content, docstrings and examples are English.
 
 ## Julia standards
 
@@ -70,8 +74,8 @@ authoritative and self-contained:
 - Idiomatic Julia: multiple dispatch, concrete struct fields, explicit
   signatures where they are contract; keep extension boundaries lazy.
 - Type-stable, allocation-aware hot paths; verify with JET, `@code_warntype`,
-  `@allocated` or a benchmark before claiming a speed-up. `@inbounds` only with a
-  stated, tested invariant.
+  `@allocated` or a benchmark before claiming a speed-up. `@inbounds` only on
+  blocks with a stated, tested invariant.
 - Every exported/`public` symbol has an accurate docstring; update
   `docs/src/api.md` / `index.md` when public behaviour changes. Reduce
   `missing_docs` warnings rather than adding to them.
@@ -91,19 +95,22 @@ authoritative and self-contained:
 
 ## Commands
 
+Always pass `--startup-file=no` so a user `startup.jl` cannot affect tests,
+coverage, docs or benchmarks:
+
 ```bash
-julia --project=. -e 'using Pkg; Pkg.instantiate()'
-julia --project=. -e 'using Pkg; Pkg.test()'                 # Aqua + JET + all tests
-julia --project=. -e 'using Pkg; Pkg.test(; coverage=true)'   # local coverage run
-julia --project=. -e 'using DePPA; using DePPA.Oligos, DePPA.Alignments, DePPA.Primers; @show Oligo("ACGT")'
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'                 # Aqua + JET + all tests
+julia --startup-file=no --project=. -e 'using Pkg; Pkg.test(; coverage=true)'   # local coverage run
+julia --startup-file=no --project=. -e 'using DePPA; using DePPA.Oligos, DePPA.Alignments, DePPA.Primers; @show Oligo("ACGT")'
 ```
 
 Docs and doctests (same shape as CI):
 
 ```bash
-julia --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
-julia --project=docs docs/make.jl
-julia --project=docs -e 'using Documenter: DocMeta, doctest; using DePPA; DocMeta.setdocmeta!(DePPA, :DocTestSetup, :(using DePPA); recursive=true); doctest(DePPA)'
+julia --startup-file=no --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+julia --startup-file=no --project=docs docs/make.jl
+julia --startup-file=no --project=docs -e 'using Documenter: DocMeta, doctest; using DePPA; DocMeta.setdocmeta!(DePPA, :DocTestSetup, :(using DePPA); recursive=true); doctest(DePPA)'
 ```
 
 ## Verification before reporting
@@ -153,6 +160,6 @@ otherwise the instructions start lying.
 Never copy version numbers, compat bounds or CI matrices into this file or the
 skills: point at `Project.toml`, `[compat]` and `.github/workflows/CI.yml`
 instead. The same rule applies to structure: do not enumerate files here, use the
-the local `julia-repo-map` skill or `git ls-files`. Duplicated values drift and
+local `julia-repo-map` skill or `git ls-files`. Duplicated values drift and
 then actively mislead; only immutable literature citations (author + year),
 stable names (modules, types) and module *roles* belong in prose.

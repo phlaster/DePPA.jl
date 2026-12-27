@@ -14,9 +14,9 @@ entry without explicit user approval in the current session.
    recalling versions, with particular attention to `SeqFold`, `MAFFT_jll`,
    `NCBIBlast` and `julia`. Bump only what genuinely changed, and only when the
    corresponding release exists.
-3. Full test gate: `julia --project=. -e 'using Pkg; Pkg.test()'` — Aqua, JET and
+3. Full test gate: `julia --startup-file=no --project=. -e 'using Pkg; Pkg.test()'` — Aqua, JET and
    all suites including extension paths.
-4. Docs gate: build with `julia --project=docs docs/make.jl` and run doctests
+4. Docs gate: build with `julia --startup-file=no --project=docs docs/make.jl` and run doctests
    (see `docs-repl` skill).
 5. Review the public API diff (exports, show styles, export formats) and update
    README/docs where user-facing behaviour changed. Confirm `Manifest*` files are

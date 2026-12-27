@@ -38,8 +38,12 @@ skill is the reusable engineering checklist.
   `@code_warntype` (load `using InteractiveUtils` in non-REPL scripts),
   `@allocated`, JET or a benchmark before claiming an improvement — never by
   intuition.
-- `@inbounds` only with a stated, tested index invariant. Prefer clarity over
-  micro-optimisation until a measurement justifies it.
+- `@inbounds` only on blocks with a stated, tested index invariant (not on
+  isolated expressions). Prefer clarity over micro-optimisation until a
+  measurement justifies it.
+- Use `isnothing(x)` / `!isnothing(x)` instead of `=== nothing` /
+  `!== nothing`; similarly prefer standard predicates over manual sentinel
+  comparisons.
 - Validate inputs at public boundaries and raise the domain-appropriate error
   (`ArgumentError`, `DomainError`, `DimensionMismatch`) — these are part of the
   tested contract.
