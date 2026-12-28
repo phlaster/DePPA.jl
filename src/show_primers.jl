@@ -56,7 +56,7 @@ function Base.show(io::IO, primer::AbstractPrimer)
         io,
         "Primer(\"",
         seq_display,
-        "\", len=$(length(primer.consensus)), ",
+        "\", len=$(length(primer)), ",
         "pos=$(first(primer.pos)):$(last(primer.pos)), $dir_str",
     )
 

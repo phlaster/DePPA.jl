@@ -366,7 +366,9 @@ end
     p_adp = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0, Oligo("GGG"))
     out_adp = sprint(show, p_adp)
     @test occursin("[GGG]ACGT", out_adp)
+    @test occursin("len=7", out_adp)
     out_adp_mime = sprint((io, x) -> show(io, MIME"text/plain"(), x), p_adp)
+    @test occursin("[GGG]ACGT", out_adp_mime)
     @test occursin("Length: 7", out_adp_mime)
     @test occursin("GGG", out_adp_mime)
 

@@ -97,11 +97,66 @@ end
         p_adapter = Primer(msa, 1:8; adapter_pair = Oligo("GGG") => Oligo("CCC"))
         @test p_adapter.adapter == Oligo("GGG")
         @test String(p_adapter) == "GGGACGTACGT"
+        @test String(p_adapter) == String(p_adapter.adapter) * String(p_adapter.consensus)
         @test length(p_adapter) == 11
         @test collect(p_adapter) == collect("GGGACGTACGT")
         @test p_adapter[1] == 'G'
         @test !isempty(p_adapter)
         @test collect(p_adapter[9:11]) == ['C', 'G', 'T']
+        @test n_unique_oligos(p_adapter) == n_unique_oligos(p_adapter.consensus)
+        @test n_deg_pos(p_adapter) == n_deg_pos(p_adapter.consensus)
+        @test description(p_adapter) == description(p_adapter.consensus)
+        @test oligo_range(p_adapter) == 1:8
+        @test !hasgaps(p_adapter)
+        @test String(convert(DegenOligo, p_adapter)) == "GGGACGTACGT"
+        @test description(convert(DegenOligo, p_adapter)) == description(p_adapter)
+        @test first(collect(nondegens(p_adapter))) == "GGGACGTACGT"
+
+        # Degenerate consensus with adapter
+        p_deg_adp = Primer{DegenOligo}(
+            msa,
+            1:8,
+            true,
+            DegenOligo("ACGTSWCA", "DegenAdp"),
+            3,
+            tm,
+            -5.0,
+            0.5,
+            0.0,
+            Oligo("GGG"),
+        )
+        @test String(p_deg_adp) == "GGGACGTSWCA"
+        @test length(p_deg_adp) == 11
+        @test String(p_deg_adp.consensus) == "ACGTSWCA"
+        @test n_unique_oligos(p_deg_adp) == 4
+        @test n_deg_pos(p_deg_adp) == 2
+        @test description(p_deg_adp) == "DegenAdp"
+        @test String(convert(DegenOligo, p_deg_adp)) == "GGGACGTSWCA"
+        variants = collect(nondegens(p_deg_adp))
+        @test length(variants) == 4
+        @test all(v isa Oligo for v in variants)
+        @test all(startswith(String(v), "GGG") for v in variants)
+        expected_variants = Set("GGG" * String(v) for v in nondegens(DegenOligo("ACGTSWCA", "DegenAdp")))
+        @test Set(String.(variants)) == expected_variants
+
+        # Empty consensus with adapter is non-empty as a sequence
+        p_empty_adapter = Primer{DegenOligo}(
+            msa,
+            1:0,
+            true,
+            Oligo("", "EmptyAdp"),
+            3,
+            tm,
+            -5.0,
+            0.5,
+            0.0,
+            Oligo("GGG"),
+        )
+        @test String(p_empty_adapter) == "GGG"
+        @test length(p_empty_adapter) == 3
+        @test !isempty(p_empty_adapter)
+        @test String(convert(DegenOligo, p_empty_adapter)) == "GGG"
+        @test String(first(collect(nondegens(p_empty_adapter)))) == "GGG"
 
         p1_conv = convert(Primer{Oligo}, p1)
         @test p1_conv isa Primer{Oligo}

@@ -152,6 +152,22 @@ end
     @test export_evrogen(io, p_oligo) |> isnothing
     @test String(take!(io)) == "OligoP_F_1; ACGT; 0.04\n"
 
+    p_oligo_adp = Primer{Oligo}(
+        msa,
+        1:4,
+        true,
+        Oligo("ACGT", "OligoAdp"),
+        3,
+        tm,
+        -5.0,
+        0.5,
+        0.0,
+        Oligo("GG"),
+    )
+    io = IOBuffer()
+    @test export_evrogen(io, p_oligo_adp) |> isnothing
+    @test String(take!(io)) == "OligoAdp_F_1; GGACGT; 0.04\n"
+
     io = IOBuffer()
     @test export_evrogen(io, Primer{DegenOligo}[]) |> isnothing
     @test String(take!(io)) == ""

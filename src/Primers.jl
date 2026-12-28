@@ -67,7 +67,17 @@ abstract type AbstractPrimer{T<:Union{Oligo,DegenOligo}} end
     Primer{T} <: AbstractPrimer{T}
 
 Represent a concrete PCR primer. Store the consensus sequence, its position in the MSA,
-and thermodynamic properties (Tm, ΔG, GC content).
+optional 5' adapter, and thermodynamic properties (Tm, ΔG, GC content).
+
+The adapter, when present, is part of the exposed sequence: `String(primer)`,
+`length`, `isempty`, iteration/indexing, `convert(DegenOligo, primer)`,
+`nondegens(primer)` and `export_evrogen` all include the adapter. The `consensus`
+field remains the raw consensus (without adapter); `description(primer)` and
+`oligo_range(primer)` refer to that consensus and its MSA coordinates.
+
+Thermodynamic fields keep their existing meaning: `tm` and `gc` are computed from
+the consensus, while `dg` is computed from the adapter + consensus when an adapter
+is present (at the consensus mean Tm), otherwise from the consensus alone.
 
 See also [`AbstractPrimer`](@ref), [`construct_primers`](@ref).
 """
@@ -156,9 +166,14 @@ end
 
 Construct a `Primer` object for a given interval in the MSA, calculating its thermodynamic properties.
 
-If global adapters are set via [`setAdapters!`](@ref), they are automatically appended to the 5' end. 
-The ΔG of the full sequence (adapter + primer) is calculated at the primer's mean Tm. 
+If global adapters are set via [`setAdapters!`](@ref), they are automatically prepended to the 5' end.
+The ΔG of the full sequence (adapter + primer) is calculated at the primer's mean Tm.
 If the adapter worsens ΔG by more than `max_dg_drop`, a warning is issued.
+
+When an adapter is present, sequence-facing APIs (`String(primer)`, `length`,
+`isempty`, iteration/indexing, `convert(DegenOligo, primer)`, `nondegens(primer)`,
+`show` and `export_evrogen`) include it; `primer.consensus` stays the raw consensus,
+and `tm`/`gc` refer to the consensus while `dg` is the final value (including adapter).
 
 # Arguments
 - `msa::AbstractMSA`: The multiple sequence alignment.
@@ -314,18 +329,24 @@ Base.String(primer::AbstractPrimer)::String = isnothing(primer.adapter) ?
                                               String(primer.adapter) * String(primer.consensus)
 Base.length(primer::AbstractPrimer)::Int = length(primer.consensus) +
                                            (isnothing(primer.adapter) ? 0 : length(primer.adapter))
-Base.isempty(primer::AbstractPrimer)::Bool = isempty(primer.consensus)
+Base.isempty(primer::AbstractPrimer)::Bool = isempty(String(primer))
 Base.iterate(primer::AbstractPrimer, state...) = iterate(String(primer), state...)
 Base.getindex(primer::AbstractPrimer, i::Int)::Char = getindex(String(primer), i)
 Base.getindex(primer::AbstractPrimer, r::UnitRange{Int}) = getindex(String(primer), r)
 
-Base.convert(::Type{DegenOligo}, primer::AbstractPrimer) = convert(DegenOligo, primer.consensus)
+Base.convert(::Type{DegenOligo}, primer::AbstractPrimer) =
+    DegenOligo(String(primer), description(primer))
 
 Oligos.n_unique_oligos(primer::AbstractPrimer)::BigInt = n_unique_oligos(primer.consensus)
 Oligos.n_deg_pos(primer::AbstractPrimer)::Int = n_deg_pos(primer.consensus)
 Oligos.description(primer::AbstractPrimer)::String = description(primer.consensus)
 Oligos.hasgaps(::AbstractPrimer)::Bool = false
-Oligos.nondegens(primer::AbstractPrimer) = nondegens(primer.consensus)
+function Oligos.nondegens(primer::AbstractPrimer)
+    if isnothing(primer.adapter) || isempty(primer.adapter)
+        return nondegens(primer.consensus)
+    end
+    return nondegens(DegenOligo(String(primer), description(primer)))
+end
 Oligos.oligo_range(primer::AbstractPrimer)::UnitRange{Int} = primer.pos
 
 """
