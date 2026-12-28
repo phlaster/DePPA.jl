@@ -583,6 +583,13 @@ function construct_primers(
     0 ≤ slack < 1 || throw(ArgumentError("slack must be in [0,1)"))
     0 ≤ min_msadepth ≤ 1 || throw(ArgumentError("min_msadepth must be in [0,1]"))
     1 ≤ max_oligo_variants || throw(ArgumentError("max_oligo_variants must be at least 1"))
+    head_degen_pos >= 0 || throw(ArgumentError("head_degen_pos must be non-negative"))
+    tail_degen_pos >= 0 || throw(ArgumentError("tail_degen_pos must be non-negative"))
+    max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
+    0 < tm_conf_int <= 1 ||
+        throw(ArgumentError("tm_conf_int must be in (0, 1]"))
+    isfinite(dg_temp) && -50 <= dg_temp <= 150 ||
+        throw(ArgumentError("dg_temp must be finite and in [-50, 150] °C"))
     2 ≤ minimum(length_range) ||
         throw(ArgumentError("lower bound of length_range must be ≥ 2nt"))
     0 ≤ tail_length ≤ minimum(length_range) ||
@@ -867,8 +874,8 @@ Find the best matching pairs of forward and reverse primers from a single vector
 
 # Arguments
 - `primers::Vector{<:AbstractPrimer}`: A list of primers containing both forward and reverse primers (e.g., output from `construct_primers`).
-- `amplicon_len::UnitRange{Int}=0:9999`: Allowed range for the total amplicon length.
-- `max_tm_diff::Real=4.0`: Maximum allowed difference in mean Tm between forward and reverse primers.
+- `amplicon_len::AbstractRange{<:Integer}=0:9999`: Allowed range for the total amplicon length (non-negative, ordered).
+- `max_tm_diff::Real=4.0`: Maximum allowed difference in mean Tm between forward and reverse primers (finite, non-negative).
 - `nested_pair::Union{Nothing, Tuple{Pair{<:AbstractPrimer, <:AbstractPrimer}, Int}}=nothing`: An optional tuple specifying a flanking primer pair and an offset for nested PCR design.
   - If `nothing` or `offset == 0`, performs normal pairing.
   - If `offset < 0`, only pairs entirely inside the flanking pair's amplicon (minus the offset margin) are considered.
@@ -882,13 +889,17 @@ See also [`construct_primers`](@ref), [`Primer`](@ref).
 """
 function best_pairs(
     primers::AbstractVector{<:AbstractPrimer};
-    amplicon_len::UnitRange{Int}=0:9999,
+    amplicon_len::AbstractRange{<:Integer}=0:9999,
     max_tm_diff::Real=4.0,
     nested_pair::NestedPairType=nothing,
     sortby::Symbol=:default
 )
     allowed_sort_symbols = (:default, :tm_diff, :tm, :startpos, :length)
     sortby in allowed_sort_symbols || throw(ArgumentError("Allowed `sortby` values: $allowed_sort_symbols"))
+    isfinite(max_tm_diff) && max_tm_diff >= 0 ||
+        throw(ArgumentError("max_tm_diff must be finite and non-negative"))
+    first(amplicon_len) >= 0 && first(amplicon_len) <= last(amplicon_len) ||
+        throw(ArgumentError("amplicon_len must be a non-negative ordered range"))
 
     isempty(primers) && return Pair{Primer{DegenOligo},Primer{DegenOligo}}[]
 

@@ -16,17 +16,38 @@ IUPAC ambiguity codes are preserved, as required by Evrogen.
 - `filename::AbstractString`: Path to the output text file.
 - `primers`: A single primer or a vector of primers.
 - `pairs`: A single primer pair or a vector of primer pairs (e.g., output from `best_pairs`).
-- `scale`: Synthesis scale (e.g., `0.04`, `0.2`, `1.0`). Defaults to `0.04`.
+- `scale`: Synthesis scale (e.g., `0.04`, `0.2`, `1.0`). Defaults to `0.04`. Must be a
+  positive finite `Real` or a non-empty string parseable as a positive finite number.
+
+When two exported primers would get the same name (for example, duplicate descriptions at
+ the same position and direction), the later name gets a deterministic `_2`, `_3`, ...
+suffix.
 
 # Returns
 - For `IO` methods: returns `nothing`;
 - For file methods: returns the `filename`.
 """
+function _validate_scale(scale)
+    if scale isa Real
+        (isfinite(scale) && scale > 0) ||
+            throw(ArgumentError("scale must be a positive finite number"))
+        return scale
+    elseif scale isa AbstractString
+        parsed = tryparse(Float64, strip(scale))
+        (isnothing(parsed) || !isfinite(parsed) || parsed <= 0) &&
+            throw(ArgumentError("scale string must parse to a positive finite number"))
+        return scale
+    else
+        throw(ArgumentError("scale must be a positive finite number or a numeric string"))
+    end
+end
+
 function export_evrogen(
     io::IO,
     primers::AbstractVector{<:AbstractPrimer};
     scale::Union{Real, AbstractString} = 0.04,
 )
+    scale = _validate_scale(scale)
     return _write_evrogen!(io, primers; scale = scale)
 end
 
@@ -35,6 +56,7 @@ function export_evrogen(
     primer::AbstractPrimer;
     scale::Union{Real, AbstractString} = 0.04,
 )
+    scale = _validate_scale(scale)
     return _write_evrogen!(io, [primer]; scale = scale)
 end
 
@@ -43,6 +65,7 @@ function export_evrogen(
     pairs::AbstractVector{<:Pair};
     scale::Union{Real, AbstractString} = 0.04,
 )
+    scale = _validate_scale(scale)
     return _write_evrogen!(io, pairs; scale = scale)
 end
 
@@ -51,6 +74,7 @@ function export_evrogen(
     pair::Pair{<:AbstractPrimer, <:AbstractPrimer};
     scale::Union{Real, AbstractString} = 0.04,
 )
+    scale = _validate_scale(scale)
     return _write_evrogen!(io, [pair]; scale = scale)
 end
 
@@ -59,6 +83,7 @@ function export_evrogen(
     primers::AbstractVector{<:AbstractPrimer};
     scale::Union{Real, AbstractString} = 0.04,
 )
+    scale = _validate_scale(scale)
     open(filename, "w") do io
         _write_evrogen!(io, primers; scale = scale)
     end
@@ -70,6 +95,7 @@ function export_evrogen(
     primer::AbstractPrimer;
     scale::Union{Real, AbstractString} = 0.04,
 )
+    scale = _validate_scale(scale)
     open(filename, "w") do io
         _write_evrogen!(io, [primer]; scale = scale)
     end
@@ -81,6 +107,7 @@ function export_evrogen(
     pairs::AbstractVector{<:Pair};
     scale::Union{Real, AbstractString} = 0.04,
 )
+    scale = _validate_scale(scale)
     open(filename, "w") do io
         _write_evrogen!(io, pairs; scale = scale)
     end
@@ -92,10 +119,22 @@ function export_evrogen(
     pair::Pair{<:AbstractPrimer, <:AbstractPrimer};
     scale::Union{Real, AbstractString} = 0.04,
 )
+    scale = _validate_scale(scale)
     open(filename, "w") do io
         _write_evrogen!(io, [pair]; scale = scale)
     end
     return filename
+end
+
+function _unique_evrogen_name(base::String, seen::Set{String})
+    name = base
+    suffix = 2
+    while name in seen
+        name = "$(base)_$(suffix)"
+        suffix += 1
+    end
+    push!(seen, name)
+    return name
 end
 
 function _write_evrogen!(
@@ -103,8 +142,9 @@ function _write_evrogen!(
     primers::AbstractVector{<:AbstractPrimer};
     scale::Union{Real, AbstractString} = 0.04,
 )
+    seen = Set{String}()
     for (i, p) in enumerate(primers)
-        name = _evrogen_name(p, i)
+        name = _unique_evrogen_name(_evrogen_name(p, i), seen)
         seq = String(p)
         println(io, "$name; $seq; $scale")
     end
@@ -116,13 +156,14 @@ function _write_evrogen!(
     pairs::AbstractVector{<:Pair};
     scale::Union{Real, AbstractString} = 0.04,
 )
+    seen = Set{String}()
     idx = 1
     for pair in pairs
-        name_f = _evrogen_name(pair.first, idx)
+        name_f = _unique_evrogen_name(_evrogen_name(pair.first, idx), seen)
         seq_f = String(pair.first)
         println(io, "$name_f; $seq_f; $scale")
 
-        name_r = _evrogen_name(pair.second, idx)
+        name_r = _unique_evrogen_name(_evrogen_name(pair.second, idx), seen)
         seq_r = String(pair.second)
         println(io, "$name_r; $seq_r; $scale")
 

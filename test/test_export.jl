@@ -183,4 +183,38 @@ end
     io = IOBuffer()
     export_evrogen(io, p_bad)
     @test String(take!(io)) == "A B C D_F_1; ACGT; 0.04\n"
+
+    # Scale validation
+    p_scale = Primer{Oligo}(msa, 1:4, true, Oligo("ACGT", "ScaleTest"), 3, tm, -5.0, 0.5, 0.0)
+    for bad_scale in (0, 0.0, -1, -0.1, NaN, Inf, -Inf, "", "abc", "0", "-1", "NaN", "Inf")
+        io = IOBuffer()
+        @test_throws ArgumentError export_evrogen(io, p_scale; scale = bad_scale)
+    end
+    for good_scale in (0.04, 1, 1.0, "0.2", " 0.2 ")
+        io = IOBuffer()
+        export_evrogen(io, p_scale; scale = good_scale)
+        @test occursin("ScaleTest_F_1; ACGT;", String(take!(io)))
+    end
+    bad_file = tempname() * ".txt"
+    try
+        @test_throws ArgumentError export_evrogen(bad_file, p_scale; scale = -1)
+        @test !isfile(bad_file)
+    finally
+        rm(bad_file, force = true)
+    end
+
+    # Name collisions get deterministic suffixes; unique names stay unchanged
+    col_p1 = Primer{Oligo}(msa, 1:4, true, Oligo("ACGT", "Dup"), 3, tm, -5.0, 0.5, 0.0)
+    col_p2 = Primer{Oligo}(msa, 1:4, true, Oligo("ACGA", "Dup"), 3, tm, -5.0, 0.5, 0.0)
+    col_p3 = Primer{Oligo}(msa, 1:4, true, Oligo("ACGG", "Dup"), 3, tm, -5.0, 0.5, 0.0)
+    io = IOBuffer()
+    export_evrogen(io, [col_p1, col_p2, col_p3])
+    @test String(take!(io)) ==
+          "Dup_F_1; ACGT; 0.04\nDup_F_1_2; ACGA; 0.04\nDup_F_1_3; ACGG; 0.04\n"
+
+    pair_dup = col_p1 => p_rev
+    io = IOBuffer()
+    export_evrogen(io, [pair_dup, pair_dup])
+    @test String(take!(io)) ==
+          "Dup_F_1; ACGT; 0.04\nRev_R_8; TGCA; 0.04\nDup_F_1_2; ACGT; 0.04\nRev_R_8_2; TGCA; 0.04\n"
 end

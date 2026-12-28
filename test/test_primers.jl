@@ -187,6 +187,15 @@ end
         @test_throws ArgumentError construct_primers(msa; offtarget_reject_threshold = -0.1)
         @test_throws ArgumentError construct_primers(msa; negative_msa = [(msa, -0.1)])
         @test_throws ArgumentError construct_primers(msa; negative_msa = [(msa, 1.1)])
+        @test_throws ArgumentError construct_primers(msa; head_degen_pos = -1)
+        @test_throws ArgumentError construct_primers(msa; tail_degen_pos = -1)
+        @test_throws ArgumentError construct_primers(msa; max_samples = 0)
+        @test_throws ArgumentError construct_primers(msa; tm_conf_int = 0.0)
+        @test_throws ArgumentError construct_primers(msa; tm_conf_int = 1.1)
+        @test_throws ArgumentError construct_primers(msa; dg_temp = NaN)
+        @test_throws ArgumentError construct_primers(msa; dg_temp = Inf)
+        @test_throws ArgumentError construct_primers(msa; dg_temp = 200.0)
+        @test_throws ArgumentError construct_primers(msa; dg_temp = -60.0)
 
         seq1 = "GATCTGTAATGAGCGGCAGACCGACCGCGAATTAGACCTCGCCGAAGCCCTGGCCGCCAAGCTCAATTCGAAGCTCATTCAC----"
         seq2 = "CATTTGCAACGAGCGTCAGACCGACCGCGAACTCGACCTGGCCGAAGCGCTGGCTGCCAAACTCAATTCTAAGCTCATC-------"
@@ -240,6 +249,12 @@ end
         # Amplicon length filter (f1=1:4, r1=5:8 -> amplicon = 8 - 1 + 1 = 8)
         @test isempty(best_pairs([f1, r1]; amplicon_len = 1:7))
         @test length(best_pairs([f1, r1]; amplicon_len = 8:10)) == 1
+        @test length(best_pairs([f1, r1]; amplicon_len = 6:2:10)) == 1
+        @test_throws ArgumentError best_pairs([f1, r1]; amplicon_len = -1:5)
+        @test_throws ArgumentError best_pairs([f1, r1]; amplicon_len = 5:3)
+        @test_throws ArgumentError best_pairs([f1, r1]; max_tm_diff = -1.0)
+        @test_throws ArgumentError best_pairs([f1, r1]; max_tm_diff = NaN)
+        @test_throws ArgumentError best_pairs([f1, r1]; max_tm_diff = Inf)
 
         # Invalid MSA
         @test_throws ArgumentError best_pairs([f1, r4])
