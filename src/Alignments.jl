@@ -231,7 +231,12 @@ Supports:
 - `msa[row, :]`: entire row
 - `msa[:, col_range]`: entire column range
 """
+_valid_msa_range(r::UnitRange{Int}, n::Int) =
+    isempty(r) ? (first(r) == last(r) + 1 && 1 <= first(r) <= n + 1) :
+    (1 <= first(r) <= last(r) <= n)
+
 function Base.getindex(msa::AbstractMSA, rows::UnitRange{Int}, cols::UnitRange{Int})
+    @boundscheck checkbounds(msa, rows, cols)
     root_msa = root(msa)
     abs_rows = isa(msa, MSA) ?
         rows :
@@ -251,12 +256,14 @@ Base.getindex(msa::AbstractMSA, rows::UnitRange{Int}, ::Colon) = msa[rows, 1:len
 Base.getindex(msa::AbstractMSA, ::Colon, ::Colon) = msa[1:nseqs(msa), 1:length(msa)]
 
 function Base.checkbounds(msa::AbstractMSA, rows::Colon, cols::UnitRange{<:Integer})
-    if !(1 <= first(cols) <= last(cols) <= length(msa))
+    if !(isempty(cols) ? (first(cols) == last(cols) + 1 && 1 <= first(cols) <= length(msa) + 1) :
+         (1 <= first(cols) <= last(cols) <= length(msa)))
         throw(BoundsError(msa, (:, cols)))
     end
 end
 function Base.checkbounds(msa::AbstractMSA, rows::UnitRange{<:Integer}, cols::Colon)
-    if !(1 <= first(rows) <= last(rows) <= nseqs(msa))
+    if !(isempty(rows) ? (first(rows) == last(rows) + 1 && 1 <= first(rows) <= nseqs(msa) + 1) :
+         (1 <= first(rows) <= last(rows) <= nseqs(msa)))
         throw(BoundsError(msa, (rows, :)))
     end
 end
@@ -265,10 +272,12 @@ function Base.checkbounds(
     rows::UnitRange{<:Integer},
     cols::UnitRange{<:Integer},
 )
-    if !(1 <= first(rows) <= last(rows) <= nseqs(msa))
+    if !(isempty(rows) ? (first(rows) == last(rows) + 1 && 1 <= first(rows) <= nseqs(msa) + 1) :
+         (1 <= first(rows) <= last(rows) <= nseqs(msa)))
         throw(BoundsError(msa, (rows, cols)))
     end
-    if !(1 <= first(cols) <= last(cols) <= length(msa))
+    if !(isempty(cols) ? (first(cols) == last(cols) + 1 && 1 <= first(cols) <= length(msa) + 1) :
+         (1 <= first(cols) <= last(cols) <= length(msa)))
         throw(BoundsError(msa, (rows, cols)))
     end
 end
@@ -341,6 +350,7 @@ Get a sequence or an individual position from an MSA.
 getsequence(msa::MSA, row::Int) = msa.seqs[row]
 
 function getsequence(v::MSAView, row::Int)
+    1 <= row <= nseqs(v) || throw(BoundsError(v, row))
     abs_row = first(v.rows) + row - 1
     parent_seq = getsequence(root(v), abs_row)
     return parent_seq[v.cols]
@@ -376,6 +386,7 @@ function get_base_count(msav::MSAView, pos::Int)
             "get_base_count not supported for views that slice rows (height), as it requires recomputation",
         ))
     end
+    1 <= pos <= length(msav) || throw(BoundsError(msav, pos))
     abs_pos = first(msav.cols) + pos - 1
     return @view root(msav).base_count[:, abs_pos]
 end
@@ -385,12 +396,21 @@ function get_base_count(msav::MSAView, interval::UnitRange{Int})
             "get_base_count not supported for views that slice rows (height), as it requires recomputation",
         ))
     end
+    _valid_msa_range(interval, length(msav)) || throw(BoundsError(msav, interval))
     abs_start = first(msav.cols) + first(interval) - 1
     abs_interval = abs_start:(abs_start + length(interval) - 1)
     return @view root(msav).base_count[:, abs_interval]
 end
 get_base_count(msav::MSAView) = get_base_count(msav, 1:length(msav))
 
+"""
+    get_base_var(msa::AbstractMSA, pos::Int)
+    get_base_var(msa::AbstractMSA, interval::UnitRange{Int})
+    get_base_var(msa::AbstractMSA)
+
+Get bootstrap base frequency variances from an MSA. Rows that slice the view
+height are not supported and throw `ErrorException`.
+"""
 get_base_var(msa::MSA, pos::Int) = @view msa.base_var[:, pos]
 get_base_var(msa::MSA, interval::UnitRange{Int}) = @view msa.base_var[:, interval]
 get_base_var(msa::MSA) = msa.base_var
@@ -401,6 +421,7 @@ function get_base_var(msav::MSAView, pos::Int)
             "get_base_var not supported for views that slice rows (height), as it requires recomputation",
         ))
     end
+    1 <= pos <= length(msav) || throw(BoundsError(msav, pos))
     abs_pos = first(msav.cols) + pos - 1
     return @view root(msav).base_var[:, abs_pos]
 end
@@ -411,6 +432,7 @@ function get_base_var(msav::MSAView, interval::UnitRange{Int})
             "get_base_var not supported for views that slice rows (height), as it requires recomputation",
         ))
     end
+    _valid_msa_range(interval, length(msav)) || throw(BoundsError(msav, interval))
     abs_start = first(msav.cols) + first(interval) - 1
     abs_interval = abs_start:(abs_start + length(interval) - 1)
     return @view root(msav).base_var[:, abs_interval]
@@ -578,7 +600,7 @@ function dry_msa(msa::AbstractMSA; gap_content::Real = 1.0)
             init = 0,
         )
         prop = num_cols > 0 ? gap_count / num_cols : 0.0
-        if prop < gap_content
+        if prop <= gap_content
             push!(kept_rows, i)
         end
     end
@@ -600,7 +622,7 @@ Calculate average pairwise nucleotide diversity. Uses probabilistic distance for
 
 # Arguments
 - `msa::AbstractMSA`: The MSA.
-- `ignore_gaps::Bool=true`: Whether to skip gap-gap comparisons.
+- `ignore_gaps::Bool=true`: Whether to skip positions containing gaps.
 - `max_pairs::Int=10000`: Maximum pairs to sample for large MSAs.
 
 # Returns
@@ -611,6 +633,7 @@ function nucleotide_diversity(
     ignore_gaps::Bool = true,
     max_pairs::Int = 10000,
 )::Float64
+    max_pairs >= 1 || throw(ArgumentError("max_pairs must be positive"))
     L = length(msa)
     iszero(L) && return 0.0
     n = nseqs(msa)
@@ -674,9 +697,8 @@ function _pairwise_distance(
         c_j = seq_j[k]
         if c_i == '-' || c_j == '-'
             ignore_gaps && continue
-            # Treat gap as mismatch
             total_sites += 1
-            diff_sum += 1.0
+            diff_sum += (c_i == c_j ? 0.0 : 1.0)
             continue
         end
         total_sites += 1

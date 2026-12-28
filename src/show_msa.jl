@@ -30,8 +30,8 @@ Sets the global display style for the MSA viewer.
 
 Valid options are:
 - `:bw` (black and white, consensus with `.` for matches)
-- `:polymorf` (colored polymorphic characters, `.` for consensus matches)
-- `:allcolors` (fully colored sequences and depth histogram bars, default)
+- `:polymorf` (default: colored polymorphic characters, `.` for consensus matches)
+- `:allcolors` (fully colored sequences and depth histogram bars)
 """
 function setMSAShowStyle!(style::Symbol)
     if style in (:bw, :polymorf, :allcolors)
@@ -110,7 +110,7 @@ function Base.show(io::IO, msa::AbstractMSA)
         desc_width = min(max_possible_desc, max_desc_len)
         padded_descs = Vector{String}(undef, n_display_seqs)
         for i in 1:n_display_seqs
-            trunc = processed_descs[i][1:min(end, desc_width)]
+            trunc = first(processed_descs[i], desc_width)
             padded_descs[i] = rpad(trunc, desc_width)
         end
         desc_width += 2 # for separator

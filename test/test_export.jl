@@ -130,3 +130,41 @@ using DePPA.Primers
         end
     end
 end
+
+@testset "Evrogen Export Edge Cases" begin
+    msa = MSA(["ACGTACGT", "ACGTACGT"])
+    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+
+    p_deg = Primer(msa, 1:5, true, DegenOligo("ACGYS", "MyDegen"), 3, tm, -5.0, 0.5, 0.0)
+    p_adp = Primer{DegenOligo}(msa, 1:8, true, Oligo("ACGTACGT", "Adp"), 3, tm, -5.0, 0.5, 0.0, Oligo("GGG"))
+    p_oligo = Primer{Oligo}(msa, 1:4, true, Oligo("ACGT", "OligoP"), 3, tm, -5.0, 0.5, 0.0)
+    p_rev = Primer{Oligo}(msa, 5:8, false, Oligo("TGCA", "Rev"), 3, tm, -5.0, 0.5, 0.0)
+
+    io = IOBuffer()
+    @test export_evrogen(io, p_deg) === nothing
+    @test String(take!(io)) == "MyDegen_F_1; ACGYS; 0.04\n"
+
+    io = IOBuffer()
+    @test export_evrogen(io, p_adp) === nothing
+    @test String(take!(io)) == "Adp_F_1; GGGACGTACGT; 0.04\n"
+
+    io = IOBuffer()
+    @test export_evrogen(io, p_oligo) === nothing
+    @test String(take!(io)) == "OligoP_F_1; ACGT; 0.04\n"
+
+    io = IOBuffer()
+    @test export_evrogen(io, Primer{DegenOligo}[]) === nothing
+    @test String(take!(io)) == ""
+    io = IOBuffer()
+    @test export_evrogen(io, Pair{Primer{DegenOligo},Primer{DegenOligo}}[]) === nothing
+    @test String(take!(io)) == ""
+
+    io = IOBuffer()
+    export_evrogen(io, p_oligo => p_rev; scale = 1)
+    @test String(take!(io)) == "OligoP_F_1; ACGT; 1\nRev_R_8; TGCA; 1\n"
+
+    p_bad = Primer{Oligo}(msa, 1:4, true, Oligo("ACGT", "A\nB\rC;D"), 3, tm, -5.0, 0.5, 0.0)
+    io = IOBuffer()
+    export_evrogen(io, p_bad)
+    @test String(take!(io)) == "A B C D_F_1; ACGT; 0.04\n"
+end

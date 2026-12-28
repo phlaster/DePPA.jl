@@ -1,4 +1,5 @@
-import DePPA.Oligos: NON_DEGEN_BASES, DEGEN_BASES, ALL_BASES, IUPAC_COUNTS
+import DePPA.Oligos: NON_DEGEN_BASES, DEGEN_BASES, ALL_BASES, IUPAC_COUNTS,
+    IUPAC_B2V, IUPAC_V2B, IUPAC_GC_CONTENT, IUPAC_PROBS, DNA_COMP_TABLE_DEG
 
 const NUM_RANDOM_TESTS = 10
 
@@ -28,6 +29,23 @@ end
 
     @test NonDegenIterator{Union{Oligo, DegenOligo, GappedOligo}} <: NonDegenIterator
     @test_throws TypeError NonDegenIterator{Int}
+end
+
+@testset "IUPAC Tables" begin
+    @test length(IUPAC_B2V) == 15
+    @test all(IUPAC_V2B[v] == k for (k, v) in IUPAC_B2V)
+    @test all(IUPAC_COUNTS[k] == length(v) for (k, v) in IUPAC_B2V)
+    @test all(sum(IUPAC_PROBS[k]) ≈ 1.0 for k in keys(IUPAC_B2V))
+    @test all(0.0 <= p <= 1.0 for probs in values(IUPAC_PROBS) for p in probs)
+    @test IUPAC_GC_CONTENT['S'] == 1.0
+    @test IUPAC_GC_CONTENT['W'] == 0.0
+    for c in ALL_BASES
+        comp = Char(DNA_COMP_TABLE_DEG[UInt8(c) + 0x01])
+        @test comp in ALL_BASES
+        @test Char(DNA_COMP_TABLE_DEG[UInt8(comp) + 0x01]) == c
+        @test DNA_COMP_TABLE_DEG[UInt8(lowercase(c)) + 0x01] == UInt8(comp)
+    end
+    @test DNA_COMP_TABLE_DEG[UInt8('-') + 0x01] == UInt8('-')
 end
 
 @testset "Oligo Construction" begin
@@ -73,6 +91,9 @@ end
     for bad_char in setdiff('A':'Z', ALL_BASES)
         @test_throws ErrorException DegenOligo("ACGTN$bad_char")
     end
+
+    # Lowercase input is accepted and normalized
+    @test String(DegenOligo("acgtn")) == "ACGTN"
 end
 
 @testset "GappedOligo Construction" begin
@@ -98,6 +119,15 @@ end
         @test String(parent(go)) == filter(!=('-'), seq_str)
         @test hasgaps(go) == any(==('-'), seq_str)
     end
+
+    err = try
+        GappedOligo("AC!")
+        nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException
+    @test occursin("GappedOligo", sprint(showerror, err))
 end
 
 @testset "Indexing and Views" begin
@@ -145,6 +175,12 @@ end
     @test gapped[5] == 'G'
     @test gapped[6] == '-'
     @test gapped[7] == 'T'
+    @test [codeunit(gapped, i) for i in 1:length(gapped)] == collect(codeunits("A-C-G-T"))
+    @test_throws BoundsError codeunit(gapped, 0)
+    @test_throws BoundsError codeunit(gapped, length(gapped) + 1)
+    @test isempty(GappedOligo(""))
+    @test isempty(Oligo(""))
+    @test isempty(DegenOligo(""))
 
     empty_oligo = Oligo("")
     @test_throws BoundsError empty_oligo[1]
@@ -153,6 +189,15 @@ end
     @test_throws BoundsError non_empty[2]
     @test_throws BoundsError non_empty[0]
     @test_throws BoundsError non_empty[0:1]
+    @test_throws BoundsError non_empty[1:2]
+    @test_throws BoundsError non_empty[2:2]
+
+    @test isvalid(Oligo("ACGT"), 1)
+    @test isvalid(Oligo("ACGT"), 4)
+    @test !isvalid(Oligo("ACGT"), 0)
+    @test !isvalid(Oligo("ACGT"), 5)
+    @test isvalid(gapped, 2)
+    @test !isvalid(gapped, 8)
 end
 
 @testset "Degeneracy Properties" begin
@@ -173,6 +218,11 @@ end
     view = deg[3:6]
     @test n_deg_pos(view) == count(c -> c in DEGEN_BASES, "GTNR")
     @test n_unique_oligos(view) == prod(IUPAC_COUNTS[c] for c in "NR")
+
+    gapped_view = gapped_deg[1:4]
+    @test n_deg_pos(gapped_view) == 1
+    @test n_unique_oligos(gapped_view) == 4
+    @test n_unique_oligos(GappedOligo("A-C")[2:2]) == 1
 end
 
 @testset "Non-Degenerate Iteration" begin
@@ -265,6 +315,20 @@ end
         @test_throws ArgumentError sampleView(non_empty, 4)
     end
 
+    # max/min GC sampling: deterministic for codes with a unique extreme
+    @test String(sample_max_gc(DegenOligo("RKY"))) == "GGC"
+    @test String(sample_min_gc(DegenOligo("RKY"))) == "ATT"
+    @test occursin("Max GC", description(sample_max_gc(DegenOligo("RK"))))
+    @test occursin("Min GC", description(sample_min_gc(DegenOligo("RK"))))
+    o = Oligo("ACGT")
+    @test sample_max_gc(o) === o
+    @test sample_min_gc(o) === o
+    @test isempty(sample_max_gc(DegenOligo("")))
+    @test sample_max_gc(Oligo("ACG")[1:2]) isa Oligo
+    @test sample_min_gc(DegenOligo("ARN")[1:2]) isa DegenOligo
+    @test sample_max_gc(GappedOligo("A-N-C-")[1:4]) isa GappedOligo
+    @test iszero(n_deg_pos(sample_max_gc(DegenOligo("ARN")[1:2])))
+
     for _ in 1:NUM_RANDOM_TESTS
         nondeg = rolg(Oligo, rand(0:50))
         @test sampleNondeg(nondeg) == nondeg
@@ -313,6 +377,17 @@ end
             @test String(oligo) == join(iterated)
         end
     end
+
+    @test_throws ArgumentError sampleView(Oligo("AC"), 0)
+    @test_throws ArgumentError sampleView(Oligo("AC"), -1)
+
+    # Concatenation preserves the promoted type and joins descriptions
+    @test String(Oligo("AC", "a") * DegenOligo("GN", "b")) == "ACGN"
+    @test Oligo("AC", "a") * DegenOligo("GN", "b") isa DegenOligo
+    @test description(Oligo("AC", "a") * DegenOligo("GN", "b")) == "a+b"
+    @test description(Oligo("AC") * Oligo("GC", "b")) == "b"
+    @test Oligo("AC") * GappedOligo("G-N") isa GappedOligo
+    @test_throws ErrorException convert(Oligo, DegenOligo("ACGN"))
 
     gapped = GappedOligo("--A--")
     @test collect(gapped) == ['-', '-', 'A', '-', '-']

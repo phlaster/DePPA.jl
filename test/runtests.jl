@@ -21,6 +21,7 @@ Random.seed!(42)
         @test_throws ErrorException Primers._ext_tm(Oligo("A"); max_samples=1, conf_int=0.8, conditions=:pcr)
         @test_throws ErrorException Primers._ext_dg(Oligo("A"); max_samples=1, temp=37.0)
         @test_throws ErrorException Primers._ext_gc_content(Oligo("A"))
+        @test_throws ErrorException Oligos.unfolded_proportion(Oligo("ACGT"); temp=37.0, max_samples=10)
     end
 
     @testset "Primers" include("test_primers.jl")

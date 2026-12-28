@@ -64,6 +64,9 @@ Random.seed!(42)
         @test isnan(SeqFold.dg(Oligo("")))
         @test_throws ErrorException SeqFold.dg(GappedOligo("A-C"))
         @test_throws ErrorException SeqFold.dg(DegenOligo("ACNG"), mode = :invalid_mode)
+        @test_throws ErrorException SeqFold.dg(Oligo("ACGTACGT"), mode = :invalid_mode)
+        @test_throws ArgumentError SeqFold.dg(Oligo("ACGTACGT"); max_samples = 0)
+        @test_throws ArgumentError SeqFold.dg(DegenOligo("ACNG"); max_samples = 0)
 
         # Non-degenerate should match SeqFold.dg(String, ...) with explicit DNA model
         d1 = SeqFold.dg(Oligo("ATGGATTTAGATAGAT"))
@@ -110,6 +113,8 @@ Random.seed!(42)
         @test_throws ArgumentError SeqFold.tm(Oligo("ACGT"), Oligo("ACGT"), conf_int = 0.0)
         @test_throws ArgumentError SeqFold.tm(Oligo("ACGT"), Oligo("ACGT"), conf_int = 1.5)
         @test_throws DimensionMismatch SeqFold.tm(Oligo("ACGT"), Oligo("ACG"))
+        @test_throws DimensionMismatch SeqFold.tm(DegenOligo("ACGN"), DegenOligo("ACG"); max_samples = 10)
+        @test_throws ArgumentError SeqFold.tm(Oligo("ACGTACGT"), Oligo("ACGTACGT"); max_samples = 0)
 
         # Non-degenerate pair
         tm1 = SeqFold.tm(Oligo("ACGTACGT"), Oligo("ACGTACGT"))
@@ -166,6 +171,7 @@ Random.seed!(42)
 
     @testset "Unfolded Proportion" begin
         @test isnan(Oligos.unfolded_proportion(Oligo(""), temp = 37.0, max_samples = 10))
+        @test_throws ArgumentError Oligos.unfolded_proportion(DegenOligo("ACGN"); temp = 37.0, max_samples = 0)
         @test_throws ErrorException Oligos.unfolded_proportion(
             GappedOligo("A-C"),
             temp = 37.0,

@@ -316,3 +316,57 @@ end
     @test !occursin("PCR primer pair", out_catch)
     @test occursin("Primer(\"", out_catch) # Falls back to default show
 end
+
+@testset "Show Methods Edge Cases" begin
+    setMSAShowStyle!(:polymorf)
+    setMSAconsensusShowType!(:degen)
+    msa = MSA(["ACGT", "ACGT"])
+    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+
+    # Multibyte descriptions are truncated by characters, not bytes
+    msa_utf = MSA([GappedOligo("ACGT", "é"^30), GappedOligo("ACGT", "é"^30)])
+    io = IOContext(IOBuffer(), :displaysize => (24, 40))
+    show(io, MIME"text/plain"(), msa_utf)
+    out_utf = String(take!(io.io))
+    @test occursin("ACGT", out_utf)
+    @test !isempty(out_utf)
+
+    # Compact show and zero-length sequence path
+    @test occursin("MSA with 2 sequences of length 4", sprint(show, msa))
+    @test occursin("Empty MSA", sprint(show, MSA(String[])))
+    msa_zero = MSA([""])
+    out_zero = sprint((io, x) -> show(io, MIME"text/plain"(), x), msa_zero)
+    @test occursin("length 0", out_zero)
+
+    # Consensus show type actually differs on a mixed column
+    msa_mix = MSA(["AC", "AG"])
+    setMSAShowStyle!(:bw)
+    setMSAconsensusShowType!(:major)
+    out_major = sprint((io, x) -> show(io, MIME"text/plain"(), x), msa_mix)
+    setMSAconsensusShowType!(:degen)
+    out_degen = sprint((io, x) -> show(io, MIME"text/plain"(), x), msa_mix)
+    @test occursin("AC", out_major)
+    @test occursin("AS", out_degen)
+    setMSAShowStyle!(:polymorf)
+    setMSAconsensusShowType!(:degen)
+
+    # Default :polymorf style respects the color IO flag
+    io_c = IOContext(IOBuffer(), :color => true)
+    show(io_c, MIME"text/plain"(), msa_mix)
+    @test occursin("\e[", String(take!(io_c.io)))
+    io_n = IOContext(IOBuffer(), :color => false)
+    show(io_n, MIME"text/plain"(), msa_mix)
+    @test !occursin("\e[", String(take!(io_n.io)))
+
+    # Degenerate and adapter-bearing primers
+    p_deg = Primer{DegenOligo}(msa, 1:8, true, DegenOligo("NNNNNNNN"), 3, tm, -5.0, 0.5, 0.0)
+    out_deg = sprint(show, p_deg)
+    @test occursin("degen=8", out_deg)
+    @test occursin(">10k", out_deg)
+    p_adp = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0, Oligo("GGG"))
+    out_adp = sprint(show, p_adp)
+    @test occursin("[GGG]ACGT", out_adp)
+    out_adp_mime = sprint((io, x) -> show(io, MIME"text/plain"(), x), p_adp)
+    @test occursin("Length: 7", out_adp_mime)
+    @test occursin("GGG", out_adp_mime)
+end

@@ -103,7 +103,7 @@ struct GappedOligo <: AbstractGapped
     function GappedOligo(seq::AbstractString, descr::Union{AbstractString, Integer})
         if !isempty(seq) && !isvalid(GappedOligo, seq)
             invalid_chars = join(setdiff(Set(seq), BASES_W_GAPS), ", ")
-            error("DegenOligo contains unallowed characters: $invalid_chars")
+            error("GappedOligo contains unallowed characters: $invalid_chars")
         end
 
         seq = uppercase(seq)
@@ -521,7 +521,7 @@ n_unique_oligos(::AbstractOligo) = BigInt(1)
 n_unique_oligos(d::DegenOligo) = d.n_unique_oligos
 n_unique_oligos(ov::OligoView) = reduce(
     *,
-    (IUPAC_COUNTS[base] for base in ov),
+    (get(IUPAC_COUNTS, base, 1) for base in ov),
     init = BigInt(1),
 )
 n_unique_oligos(go::GappedOligo) = n_unique_oligos(parent(go))
@@ -624,6 +624,7 @@ See also [`sample_min_gc`](@ref), [`sampleNondeg`](@ref).
 """
 function sample_max_gc(d::T) where {T <: AbstractOligo}
     (isempty(d) || T == Oligo) && return d
+    OutType = _base_oligo_type(T)
 
     buffer = Vector{Char}(undef, length(d))
     @inbounds for (i, c) in enumerate(d)
@@ -636,7 +637,7 @@ function sample_max_gc(d::T) where {T <: AbstractOligo}
         "Max GC content sample" :
         "Max GC content sample of $base_descr"
 
-    return T(String(buffer), descr)
+    return OutType(String(buffer), descr)
 end
 
 """
@@ -648,6 +649,7 @@ See also [`sample_max_gc`](@ref), [`sampleNondeg`](@ref).
 """
 function sample_min_gc(d::T) where {T <: AbstractOligo}
     (isempty(d) || T == Oligo) && return d
+    OutType = _base_oligo_type(T)
 
     buffer = Vector{Char}(undef, length(d))
     @inbounds for (i, c) in enumerate(d)
@@ -660,7 +662,7 @@ function sample_min_gc(d::T) where {T <: AbstractOligo}
         "Min GC content sample" :
         "Min GC content sample of $base_descr"
 
-    return T(String(buffer), descr)
+    return OutType(String(buffer), descr)
 end
 
 function unfolded_proportion(args...; kwargs...)

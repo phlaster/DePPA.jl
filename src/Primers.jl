@@ -329,13 +329,15 @@ function _has_nonspecific_match(
     skip_interval::Union{Nothing,UnitRange{Int}}=nothing;
     min_identity::Float64=0.75,
 )::Bool
-    plen = length(primer_seq)
+    0 <= min_identity <= 1 || throw(ArgumentError("min_identity must be in [0,1]"))
+    p_oligo = Oligos.DegenOligo(primer_seq)
+    plen = length(p_oligo)
+    iszero(plen) && return false
     L = width(msa)
     plen > L && return false
 
-    p_oligo = Oligos.DegenOligo(primer_seq)
-    rc_oligo = _ext_revcomp(p_oligo)
-    rc_seq = String(rc_oligo)
+    p_seq = String(p_oligo)
+    rc_seq = String(_ext_revcomp(p_oligo))
 
     threshold = plen * min_identity
 
@@ -385,7 +387,7 @@ function _has_nonspecific_match(
 
     # Check both forward primer binding (reverse complement match)
     # and reverse primer binding (forward match)
-    return _check_seq(primer_seq) || _check_seq(rc_seq)
+    return _check_seq(p_seq) || _check_seq(rc_seq)
 end
 
 """
@@ -424,6 +426,7 @@ function miniblast(
     query::AbstractString,
     threshold::Real=0.75,
 )::Vector{MiniBlastHit}
+    0 <= threshold <= 1 || throw(ArgumentError("threshold must be in [0,1]"))
     function _search_strand!(hits, seq, L, plen, threshold, strand)
         abs_match_threshold = plen * threshold
         for startpos in 1:(L-plen+1)
@@ -567,10 +570,26 @@ function construct_primers(
     base_count = get_base_count(msa)
     base_var = get_base_var(msa)
 
-    # 1. Generate all valid candidate intervals
+    # 1. Validate nested flanking pair and generate all valid candidate intervals
     candidates = Tuple{UnitRange{Int},Bool}[]
+    amp_start = 0
+    amp_stop = 0
+    offset = 0
+    if !isnothing(nested_pair)
+        flanking_pair, offset = nested_pair
+        if root(flanking_pair.first.msa) != root(msa) ||
+           root(flanking_pair.second.msa) != root(msa)
+            throw(ArgumentError("Flanking pair must refer to the same MSA"))
+        end
+        amp_start = first(flanking_pair.first.pos)
+        amp_stop = last(flanking_pair.second.pos)
+        1 <= amp_start <= amp_stop <= L ||
+            throw(ArgumentError(
+                "Flanking pair positions ($amp_start:$amp_stop) are out of MSA bounds (1:$L)",
+            ))
+    end
 
-    if isnothing(nested_pair) || nested_pair[2] == 0
+    if isnothing(nested_pair) || offset == 0
         for len in length_range
             len > L && continue
             for startpos in 1:(L-len+1)
@@ -579,15 +598,6 @@ function construct_primers(
             end
         end
     else
-        flanking_pair, offset = nested_pair
-        amp_start = first(flanking_pair.first.pos)
-        amp_stop = last(flanking_pair.second.pos)
-
-        1 <= amp_start <= amp_stop <= L ||
-            throw(ArgumentError(
-                "Flanking pair positions ($amp_start:$amp_stop) are out of MSA bounds (1:$L)",
-            ))
-
         if offset < 0
             search_start = amp_start - offset
             search_end = amp_stop + offset
@@ -615,9 +625,9 @@ function construct_primers(
                 end
             end
         else # offset > 0
-            # Forward bounds
+            # Forward bounds (must end strictly before amp_start - offset)
             fwd_start = 1
-            fwd_end = amp_start - offset
+            fwd_end = amp_start - offset - 1
             if fwd_end < 1
                 throw(ArgumentError(
                     "Not enough space upstream of the flanking amplicon (amp_start=$amp_start) to construct outer forward primers with offset $offset",
@@ -629,8 +639,8 @@ function construct_primers(
                 ))
             end
 
-            # Reverse bounds
-            rev_start = amp_stop + offset
+            # Reverse bounds (must start strictly after amp_stop + offset)
+            rev_start = amp_stop + offset + 1
             rev_end = L
             if rev_start > L
                 throw(ArgumentError(
@@ -901,8 +911,8 @@ function best_pairs(
                 ))
             end
         elseif nested_offset > 0
-            min_theoretical_amplicon = (nested_amp_stop + nested_offset) -
-                                       (nested_amp_start - nested_offset) +
+            min_theoretical_amplicon = (nested_amp_stop + nested_offset + 1) -
+                                       (nested_amp_start - nested_offset - 1) +
                                        1
             if maximum(amplicon_len) < min_theoretical_amplicon
                 throw(ArgumentError(
@@ -951,9 +961,7 @@ function best_pairs(
         end
     end
 
-    if sortby == :default
-        nothing
-    elseif sortby == :tm_diff
+    if sortby == :default || sortby == :tm_diff
         sort!(pairs; by=p -> abs(p.first.tm.mean - p.second.tm.mean))
     elseif sortby == :tm
         sort!(pairs; by=p -> (p.first.tm.mean + p.second.tm.mean)/2)

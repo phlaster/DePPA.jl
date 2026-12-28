@@ -30,6 +30,43 @@ using Random
         msa_boot = MSA(["ACGT", "TGCA", "GGGG"]; bootstrap = 5, seed = 123)
         @test bval(msa_boot) == 5
         @test size(get_base_count(msa_boot)) == (4, 4)
+
+        # Invalid characters and empty sequence edge cases
+        @test_throws ErrorException MSA(["ACGT*"])
+        @test_throws ArgumentError MSA(["ACGT", "ACG"])
+        @test width(MSA(["", ""])) == 0
+        @test nseqs(MSA(["", ""])) == 2
+    end
+
+    @testset "Bootstrap Base Counts and Variance" begin
+        seqs = ["ACGT", "ACGT", "TGCA"]
+        msa0 = MSA(seqs)
+        @test bval(msa0) == 0
+        @test all(iszero, get_base_var(msa0))
+        @test get_base_count(msa0, 2) ≈ [0.0, 2 / 3, 1 / 3, 0.0]
+
+        msa1 = MSA(seqs; bootstrap = 1, seed = 1)
+        @test bval(msa1) == 1
+        @test all(iszero, get_base_var(msa1))
+        @test get_base_count(msa1, 1) ≈ [2 / 3, 0.0, 0.0, 1 / 3]
+
+        mb1 = MSA(seqs; bootstrap = 5, seed = 123)
+        mb2 = MSA(seqs; bootstrap = 5, seed = 123)
+        @test get_base_count(mb1) == get_base_count(mb2)
+        @test get_base_var(mb1) == get_base_var(mb2)
+        @test size(get_base_var(mb1)) == (4, 4)
+        @test all(>=(0.0), get_base_var(mb1))
+        @test sum(get_base_count(mb1, 1)) ≈ 1.0
+
+        view = mb1[:, 2:3]
+        @test bval(view) == bval(mb1)
+        @test get_base_var(view) == get_base_var(mb1, 2:3)
+        @test get_base_var(view, 1) == get_base_var(mb1, 2)
+        @test_throws ErrorException get_base_var(mb1[1:2, :])
+        @test_throws BoundsError get_base_var(view, 3)
+        @test_throws BoundsError get_base_count(view, 3)
+        @test_throws BoundsError get_base_count(view, 0)
+        @test_throws BoundsError get_base_count(view, 1:3)
     end
 
     @testset "Fasta I/O" begin
@@ -181,6 +218,9 @@ using Random
         @test consensus_major(msa_gap, 1) == 'A'
         @test consensus_major(msa_gap, 2) == '-'
         @test consensus_degen(msa_gap, 2) == '-'
+
+        @test_throws ArgumentError consensus_degen(msa, 1; slack = -0.1)
+        @test_throws ArgumentError consensus_degen(msa, 1; slack = 1.0)
     end
 
     @testset "Dry MSA" begin
@@ -209,6 +249,15 @@ using Random
         @test dry3 isa MSAView
         @test nseqs(dry3) == 2
         @test width(dry3) == 0
+
+        # Boundary semantics: maximum allowed gap proportion is inclusive
+        @test nseqs(dry_msa(msa; gap_content = 0.0)) == 2
+        @test nseqs(dry_msa(MSA(["ACGT", "----"]); gap_content = 1.0)) == 2
+        @test nseqs(dry_msa(MSA(["A-CG", "A-C-"]); gap_content = 0.0)) == 1
+
+        @test_throws ArgumentError dry_msa(msa; gap_content = -0.1)
+        @test_throws ArgumentError dry_msa(msa; gap_content = 1.1)
+        @test_throws ErrorException dry_msa(msa[1:1, :])
     end
 
     @testset "Nucleotide Diversity" begin
@@ -246,6 +295,16 @@ using Random
         # Empty / Single
         @test iszero(nucleotide_diversity(MSA(String[])))
         @test iszero(nucleotide_diversity(MSA(["ACGT"])))
+
+        # Gap-gap positions are equal; gap-base positions are mismatches
+        @test nucleotide_diversity(MSA(["A--", "A--"]); ignore_gaps = false) ≈ 0.0
+        @test nucleotide_diversity(MSA(["A--", "ACG"]); ignore_gaps = false) ≈ 2 / 3
+        @test nucleotide_diversity(MSA(["A--", "ACG"]); ignore_gaps = true) ≈ 0.0
+
+        # View input and invalid sampling parameters
+        msa_view = MSA(["ACGT", "ACGT"])
+        @test nucleotide_diversity(msa_view[:, 1:2]) ≈ 0.0
+        @test_throws ArgumentError nucleotide_diversity(msa_id; max_pairs = 0)
 
         # Large MSA sampling
         seqs_large = [Random.randstring("ACGT", 10) for _ in 1:250]
@@ -304,5 +363,26 @@ using Random
         view2 = view[1:2, 1:1]
         @test root(view2) === msa
         @test String(getsequence(view2, 1)) == "C"
+
+        # Materialized view and bootstrap propagation
+        materialized = MSA(view)
+        @test materialized isa MSA
+        @test nseqs(materialized) == 2
+        @test width(materialized) == 2
+        @test String(getsequence(materialized, 1)) == "CG"
+
+        # Empty views are allowed; out-of-bounds ranges are rejected
+        empty_view = msa[1:0, 1:0]
+        @test nseqs(empty_view) == 0
+        @test width(empty_view) == 0
+        @test_throws BoundsError msa[1:3, 1:4]
+        @test_throws BoundsError msa[1:2, 1:5]
+        @test_throws BoundsError msa[0:1, 1:2]
+        @test_throws BoundsError view[1:3, 1:2]
+        @test_throws BoundsError getsequence(view, 3)
+
+        row_view = msa[1:1, 1:2]
+        @test String(getsequence(row_view, 1)) == "AC"
+        @test_throws BoundsError getsequence(row_view, 2)
     end
 end

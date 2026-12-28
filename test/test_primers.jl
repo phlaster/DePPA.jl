@@ -12,6 +12,8 @@ using SeqFold
         # Argument validation passed down to consensus_degen
         @test_throws ArgumentError Primer(msa, 1:4; slack = -0.1)
         @test_throws ArgumentError Primer(msa, 1:4; slack = 1.0)
+        @test_throws BoundsError Primer(msa, 0:4)
+        @test_throws BoundsError Primer(msa, 7:10)
     end
 
     @testset "Primer Struct & Base Methods" begin
@@ -54,6 +56,23 @@ using SeqFold
         p_empty = Primer{DegenOligo}(msa, 1:0, true, empty_cons, 3, tm, -5.0, 0.5, 0.0)
         @test isempty(p_empty)
         @test iszero(length(p_empty))
+
+        # Adapter-bearing primer views and conversions
+        p_adapter = Primer(msa, 1:8; adapter_pair = Oligo("GGG") => Oligo("CCC"))
+        @test p_adapter.adapter == Oligo("GGG")
+        @test String(p_adapter) == "GGGACGTACGT"
+        @test length(p_adapter) == 11
+        @test collect(p_adapter) == collect("GGGACGTACGT")
+        @test p_adapter[1] == 'G'
+        @test !isempty(p_adapter)
+        @test collect(p_adapter[9:11]) == ['C', 'G', 'T']
+
+        p1_conv = convert(Primer{Oligo}, p1)
+        @test p1_conv isa Primer{Oligo}
+        @test String(p1_conv) == String(p1)
+        @test convert(Primer{DegenOligo}, p1_conv) isa Primer{DegenOligo}
+        @test_throws ErrorException convert(Primer{Oligo}, p2)
+        @test convert(Pair{Primer{Oligo},Primer{Oligo}}, p1 => p1).first isa Primer{Oligo}
     end
 
     @testset "construct_primers" begin
@@ -61,12 +80,22 @@ using SeqFold
 
         # Argument validation
         @test_throws ArgumentError construct_primers(msa; slack = -0.1)
+        @test_throws ArgumentError construct_primers(msa; slack = 1.0)
         @test_throws ArgumentError construct_primers(msa; min_msadepth = -0.1)
+        @test_throws ArgumentError construct_primers(msa; min_msadepth = 1.1)
+        @test_throws ArgumentError construct_primers(msa; max_oligo_variants = 0)
         @test_throws ArgumentError construct_primers(msa; length_range = -3:2)
         @test_throws ArgumentError construct_primers(msa; tail_length = -3)
+        @test_throws ArgumentError construct_primers(msa; tail_length = 100)
         @test_throws ArgumentError construct_primers(msa; gc_range = -3:10)
+        @test_throws ArgumentError construct_primers(msa; gc_range = 60:40)
+        @test_throws ArgumentError construct_primers(msa; gc_range = 40:101)
         @test_throws ArgumentError construct_primers(msa; tm_range = -30:200)
+        @test_throws ArgumentError construct_primers(msa; tm_range = 60:55)
         @test_throws ArgumentError construct_primers(msa; offtarget_reject_threshold = 1.2)
+        @test_throws ArgumentError construct_primers(msa; offtarget_reject_threshold = -0.1)
+        @test_throws ArgumentError construct_primers(msa; negative_msa = [(msa, -0.1)])
+        @test_throws ArgumentError construct_primers(msa; negative_msa = [(msa, 1.1)])
 
         seq1 = "GATCTGTAATGAGCGGCAGACCGACCGCGAATTAGACCTCGCCGAAGCCCTGGCCGCCAAGCTCAATTCGAAGCTCATTCAC----"
         seq2 = "CATTTGCAACGAGCGTCAGACCGACCGCGAACTCGACCTGGCCGAAGCGCTGGCTGCCAAACTCAATTCTAAGCTCATC-------"
@@ -131,11 +160,22 @@ using SeqFold
         # Empty list
         @test isempty(best_pairs(Primer{DegenOligo}[]))
 
-        # Sort by Tm diff
+        # Sort by Tm diff (explicit and default)
         pairs_sorted = best_pairs([f1, r1, r5]; sortby = :tm_diff)
         @test length(pairs_sorted) == 2
         @test pairs_sorted[1].second === r1 # diff 0.0
         @test pairs_sorted[2].second === r5 # diff 1.0
+        pairs_default = best_pairs([f1, r1, r5])
+        @test pairs_default[1].second === r1
+        @test pairs_default[2].second === r5
+
+        # Sort by mean Tm and invalid sortby
+        f_high = Primer{DegenOligo}(msa1, 1:4, true, Oligo("ACGT"), 3, tm3, -5.0, 0.5, 0.0)
+        pairs_tm = best_pairs([f_high, r1, f1, r5]; sortby = :tm)
+        @test length(pairs_tm) == 3
+        @test all((pairs_tm[i].first.tm.mean + pairs_tm[i].second.tm.mean) <=
+                  (pairs_tm[i+1].first.tm.mean + pairs_tm[i+1].second.tm.mean) for i in 1:2)
+        @test_throws ArgumentError best_pairs([f1, r1]; sortby = :bad)
     end
 
     @testset "Adapter Management" begin
@@ -151,9 +191,24 @@ using SeqFold
         setAdapters!(Oligo("CCC") => Oligo("GGG"))
         @test getAdapters() == (Oligo("CCC") => Oligo("GGG"))
 
+        # Invalid adapter strings are rejected
+        @test_throws ErrorException setAdapters!("XYZ" => "AAA")
+
         # Reset
         setAdapters!()
         @test isnothing(getAdapters())
+
+        # Global adapters are picked up by default Primer construction
+        msa_v = MSA(["AACCGTTA", "AACCGTTA"])
+        setAdapters!("AAA" => "TTT")
+        p_fwd = Primer(msa_v, 1:8)
+        p_rev = Primer(msa_v, 1:8; is_forward = false)
+        @test String(p_fwd) == "AAAAACCGTTA"
+        @test String(p_rev) == "TTTTAACGGTT"
+        @test p_fwd.adapter == Oligo("AAA", "Custom Fwd Adapter")
+        @test p_rev.adapter == Oligo("TTT", "Custom Rev Adapter")
+        setAdapters!()
+        @test isnothing(Primer(msa_v, 1:8).adapter)
     end
 
     @testset "Primer Constructor & Hooks" begin
@@ -199,6 +254,14 @@ using SeqFold
         pair_new = reannotated(pair, "PairAnnot")
         @test description(pair_new.first) == "PairAnnot"
         @test description(pair_new.second) == "PairAnnot"
+
+        # Oligo-typed primer, empty annotation, and adapter preservation
+        p_oligo = Primer{Oligo}(msa, 1:4, true, Oligo("ACGT", "OldOligo"), 3, tm, -5.0, 0.5, 0.0)
+        @test reannotated(p_oligo, "NewOligo") isa Primer{Oligo}
+        @test description(reannotated(p_oligo, "NewOligo")) == "NewOligo"
+        @test description(reannotated(p_oligo, "")) == ""
+        p_with_adapter = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT", "Old"), 3, tm, -5.0, 0.5, 0.0, Oligo("GGG"))
+        @test reannotated(p_with_adapter, "New").adapter == Oligo("GGG")
     end
 
     @testset "miniblast" begin
@@ -231,6 +294,18 @@ using SeqFold
         # 5. Edge cases
         @test isempty(miniblast(msa, "")) # Empty query
         @test isempty(miniblast(msa, "ACGTACGTACGTACGTACGTACGT")) # Too long query
+        @test length(miniblast(msa, "attggtt")) == 2 # Lowercase query normalized
+        @test_throws ArgumentError miniblast(msa, "ATTGGTT", -0.1)
+        @test_throws ArgumentError miniblast(msa, "ATTGGTT", 1.5)
+        @test_throws ErrorException miniblast(msa, "ATT-GTT")
+
+        # Degenerate query and gapped low-depth columns
+        msa_const = MSA(["ACGT", "ACGT"])
+        hits_deg = miniblast(msa_const, "ACNT", 0.6)
+        @test !isempty(hits_deg)
+        @test all(h.identity >= 0.6 for h in hits_deg)
+        msa_gapped = MSA(["AC-T", "AC-T"])
+        @test isempty(miniblast(msa_gapped, "ACGT")) # <=? threshold window has low depth
     end
 
     @testset "Non-specific binding check" begin
@@ -295,6 +370,18 @@ using SeqFold
             msa_clean,
             1:8;
             min_identity = 1.0,
+        )
+
+        # Empty, lowercase, too-long and invalid-threshold cases
+        @test !DePPA.Primers._has_nonspecific_match("", msa_clean, 1:8)
+        @test !DePPA.Primers._has_nonspecific_match("aaaaaaaa", msa_clean, 1:8)
+        @test !DePPA.Primers._has_nonspecific_match(repeat("A", 30), msa_clean, 1:8)
+        @test DePPA.Primers._has_nonspecific_match(primer_a, msa_clean)
+        @test_throws ArgumentError DePPA.Primers._has_nonspecific_match(
+            primer_a,
+            msa_clean,
+            1:8;
+            min_identity = 1.5,
         )
     end
 
@@ -362,6 +449,51 @@ using SeqFold
             @test len1 < len_end
         end
 
+        @testset "Nested Pairs (construct_primers)" begin
+            s = "AGTCTATTCATGTGGTTTTCCTGTAAAGCAGGGGACCATAACTGATACAGCTTGGGTCCGACAATTAACTTAGCACAGTTTCTGAATTGCTTGCCCATCCTGGTACATCGCATATCCACG"
+            msa_n = MSA([s, s])
+            relaxed = (
+                length_range = 15:16,
+                gc_range = 0:100,
+                tm_range = 0:100,
+                min_delta_g = -Inf,
+                min_msadepth = 0.0,
+                max_oligo_variants = 100,
+                offtarget_reject_threshold = 1.0,
+                tail_length = 3,
+                head_degen_pos = 20,
+                tail_degen_pos = 20,
+            )
+            tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+            flank_f = Primer{DegenOligo}(msa_n, 40:45, true, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
+            flank_r = Primer{DegenOligo}(msa_n, 75:80, false, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
+            flank = flank_f => flank_r
+
+            inner = construct_primers(msa_n; relaxed..., nested_pair = (flank, -5))
+            @test !isempty(inner)
+            @test all(first(p.pos) >= 45 && last(p.pos) <= 75 for p in inner)
+
+            outer = construct_primers(msa_n; relaxed..., nested_pair = (flank, 5))
+            @test !isempty(outer)
+            @test all(p.is_forward ? last(p.pos) <= 34 : first(p.pos) >= 86 for p in outer)
+
+            msa_other = MSA([join(fill('A', 120))])
+            other_f = Primer{DegenOligo}(msa_n, 40:45, true, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
+            bad_flank = other_f => Primer{DegenOligo}(msa_other, 75:80, false, Oligo("AAAAAA"), 3, tm, -5.0, 0.5, 0.0)
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = (bad_flank, 0))
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = (flank, -30))
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = (flank, -20))
+
+            f_late = Primer{DegenOligo}(msa_n, 5:10, true, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((f_late => flank_r), 10))
+            f_short = Primer{DegenOligo}(msa_n, 15:20, true, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((f_short => flank_r), 5))
+            r_late = Primer{DegenOligo}(msa_n, 110:115, false, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((flank_f => r_late), 10))
+            r_short = Primer{DegenOligo}(msa_n, 100:105, false, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((flank_f => r_short), 10))
+        end
+
         @testset "Nested Pairs (best_pairs)" begin
             # Flanking pair: 3:6 and 15:18
             f_flank = Primer{DegenOligo}(msa_sort, 3:6, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
@@ -386,6 +518,21 @@ using SeqFold
 
             # 5. Validation: offset > 0 amplicon_len too small (min amplicon larger than theoretical)
             @test_throws ArgumentError best_pairs(primers_all; nested_pair=(flank_pair, 5), amplicon_len=1:10)
+
+            # Offset 0 validates the flanking pair but does not filter
+            @test best_pairs(primers_all; nested_pair=(flank_pair, 0)) == best_pairs(primers_all)
+            @test_throws ArgumentError best_pairs(primers_all; nested_pair=(f_other => r_other, 0))
+
+            # Exact outer boundary: strict inequality on both sides
+            msa_b = MSA([repeat("ACGT", 10), repeat("ACGT", 10)])
+            flank_b = Primer{DegenOligo}(msa_b, 10:13, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0) =>
+                      Primer{DegenOligo}(msa_b, 28:31, false, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
+            f_boundary = Primer{DegenOligo}(msa_b, 1:5, true, Oligo("ACGTA"), 3, tm1, -5.0, 0.5, 0.0)
+            r_good = Primer{DegenOligo}(msa_b, 34:40, false, Oligo("ACGTACG"), 3, tm1, -5.0, 0.5, 0.0)
+            @test isempty(best_pairs([f_boundary, r_good]; nested_pair=(flank_b, 5)))
+            f_good = Primer{DegenOligo}(msa_b, 1:4, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
+            r_boundary = Primer{DegenOligo}(msa_b, 33:40, false, Oligo("ACGTACGT"), 3, tm1, -5.0, 0.5, 0.0)
+            @test isempty(best_pairs([f_good, r_boundary]; nested_pair=(flank_b, 5)))
 
             # 6. Filtering: offset < 0 (Inner pairs)
             # bounds: 3-(-1)=4, 18+(-1)=17.

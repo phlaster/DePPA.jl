@@ -83,6 +83,9 @@ See also [`SeqFold.fold`](@ref), [`SeqFold.tm`](@ref), [`Oligos.unfolded_proport
 function SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000, mode::Symbol=:average)::Float64
     hasgaps(oligo) && error("Folding not supported for gapped sequences")
     isempty(oligo) && return NaN
+    mode === :average || mode === :worstcase ||
+        error("Invalid mode: $mode. Supported modes are :average and :worstcase.")
+    max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
     total_variants = n_unique_oligos(oligo)
     total_variants == 1 && return SeqFold.dg(String(oligo); temp=temp, molecule=:dna)
 
@@ -150,6 +153,7 @@ function SeqFold.tm(
 )
     (hasgaps(oligo1) || hasgaps(oligo2)) && error("Melting temperature calculation not supported for gapped sequences")
     !(0 < conf_int <= 1) && throw(ArgumentError("conf_int must be in range (0, 1]"))
+    max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
 
     i = n_unique_oligos(oligo1)
     j = n_unique_oligos(oligo2)
@@ -289,6 +293,7 @@ See also [`SeqFold.dg`](@ref), [`Oligos.sampleNondeg`](@ref).
 function Oligos.unfolded_proportion(oligo; temp, max_samples)
     hasgaps(oligo) && error("Folding not supported for gapped sequences")
     isempty(oligo) && return NaN
+    max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
     total_variants = n_unique_oligos(oligo)
     T_K::Float64 = temp + 273.15
     R = 1.9872e-3
