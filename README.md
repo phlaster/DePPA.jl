@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="docs/src/assets/logo.png" alt="DePPA.jl: Degenerate Primer Pair Assembler" width="500">
-  <h3>Degenerate Primer Pair Assembler</h3>
+  <img src="docs/src/assets/logo.png" alt="DePPA.jl: Degenerate Primer Pair Architect" width="500">
+  <h3>Degenerate Primer Pair Architect</h3>
   
   <p align="center" style="display: flex; flex-wrap: wrap; justify-content: center; gap: 5px;">
     <a href="https://phlaster.github.io/DePPA.jl/stable/"><img src="https://img.shields.io/badge/docs-stable-blue.svg" alt="Stable Docs"></a>
@@ -244,7 +244,7 @@ If you use `DePPA.jl` in your research, please cite:
 ```bibtex
 @misc{DePPA.jl,
   author       = {A.D. Bezlepsky},
-  title        = {{DePPA.jl: Degenerate Primer Pair Assembler}},
+  title        = {{DePPA.jl: Degenerate Primer Pair Architect}},
   year         = {2026},
   publisher    = {GitHub},
   journal      = {GitHub repository},
