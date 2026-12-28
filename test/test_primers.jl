@@ -3,6 +3,42 @@ using DePPA.Primers
 using DePPA.Alignments
 using DePPA.Oligos
 using SeqFold
+using Random
+
+function _planted_nested_msa()
+    rng = MersenneTwister(2222)
+    L = 160
+    blocks = (outer_fwd = 12:31, inner_fwd = 52:71, inner_rev = 100:119, outer_rev = 132:151)
+    protected = falses(L)
+    for r in values(blocks)
+        protected[r] .= true
+    end
+    base = nothing
+    for _ in 1:1000
+        candidate = [rand(rng, collect("ACGT")) for _ in 1:L]
+        if all(0.35 <= count(in("GC"), candidate[r]) / length(r) <= 0.65 for r in values(blocks))
+            base = candidate
+            break
+        end
+    end
+    isnothing(base) && error("Could not generate planted nested MSA")
+    seqs = String[]
+    for i in 1:10
+        s = copy(base)
+        for j in 1:L
+            if !protected[j] && rand(rng) < 0.08
+                s[j] = rand(rng, filter(!=(s[j]), collect("ACGT")))
+            end
+        end
+        if i in (3, 7)
+            for j in (42, 43, 44, 88, 89, 124, 125)
+                s[j] = '-'
+            end
+        end
+        push!(seqs, String(s))
+    end
+    return MSA(seqs), blocks
+end
 
 @testset "Primers Tests" begin
 
@@ -563,5 +599,93 @@ using SeqFold
             @test outer_pairs[1].first === f1_out
             @test outer_pairs[1].second === r2_out
         end
+    end
+
+    @testset "Nested PCR constructor" begin
+        msa, blocks = _planted_nested_msa()
+        tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+        outer = Primer{DegenOligo}(msa, blocks.outer_fwd, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0) =>
+                Primer{DegenOligo}(msa, blocks.outer_rev, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0)
+        kw = (
+            length_range = 20:20,
+            gc_range = 35:65,
+            tm_range = 40:70,
+            min_delta_g = -100.0,
+            min_msadepth = 0.6,
+            max_oligo_variants = 10,
+            offtarget_reject_threshold = 0.9,
+            tail_length = 3,
+            head_degen_pos = 1,
+            tail_degen_pos = 0,
+        )
+
+        # Explicit planted outer pair: inner pair sits inside shrunk amplicon
+        res = construct_nested_primers(
+            msa;
+            outer_pair = outer,
+            inner_margin = 8,
+            inner_construct_kwargs = kw,
+            inner_pair_kwargs = (; amplicon_len = 20:120),
+        )
+        @test length(res) == 1
+        @test res[1] isa NestedPrimerPair
+        @test res[1].outer.first.pos == blocks.outer_fwd
+        @test res[1].outer.second.pos == blocks.outer_rev
+        inner = res[1].inner
+        @test inner.first.is_forward && !inner.second.is_forward
+        @test first(outer.first.pos) + 8 <= first(inner.first.pos) <= last(inner.first.pos) <
+              first(inner.second.pos) <= last(inner.second.pos) <= last(outer.second.pos) - 8
+
+        # Automatic outer selection
+        auto = construct_nested_primers(
+            msa;
+            inner_margin = 8,
+            max_outer_pairs = 2,
+            outer_construct_kwargs = kw,
+            outer_pair_kwargs = (; amplicon_len = 130:160),
+            inner_construct_kwargs = kw,
+            inner_pair_kwargs = (; amplicon_len = 20:120),
+            sortby = :tm,
+        )
+        @test 1 <= length(auto) <= 2
+        for x in auto
+            @test x isa NestedPrimerPair
+            @test x.outer.first.is_forward && !x.outer.second.is_forward
+            @test x.inner.first.is_forward && !x.inner.second.is_forward
+            @test first(x.outer.first.pos) + 8 <= first(x.inner.first.pos) <= last(x.inner.first.pos) <
+                  first(x.inner.second.pos) <= last(x.inner.second.pos) <= last(x.outer.second.pos) - 8
+        end
+
+        # No room for an inner primer under the margin => empty result
+        narrow_outer = Primer{DegenOligo}(msa, blocks.outer_fwd, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0) =>
+                       Primer{DegenOligo}(msa, 35:54, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0)
+        @test isempty(construct_nested_primers(
+            msa;
+            outer_pair = narrow_outer,
+            inner_margin = 20,
+            inner_construct_kwargs = kw,
+        ))
+
+        # No outer candidates => empty result
+        empty_kw = merge(kw, (; gc_range = 100:100))
+        @test isempty(construct_nested_primers(
+            msa;
+            inner_margin = 8,
+            outer_construct_kwargs = empty_kw,
+            inner_construct_kwargs = kw,
+        ))
+
+        # Argument validation
+        @test_throws ArgumentError construct_nested_primers(msa; outer_pair = outer, inner_margin = -1)
+        @test_throws ArgumentError construct_nested_primers(msa; outer_pair = outer, max_outer_pairs = 0)
+        @test_throws ArgumentError construct_nested_primers(msa; outer_pair = outer, sortby = :bad)
+        @test_throws ArgumentError construct_nested_primers(msa; outer_pair = outer.second => outer.first)
+        msa2 = MSA([repeat("ACGT", 40), repeat("ACGT", 40)])
+        other_outer = Primer{DegenOligo}(msa2, 1:20, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0) =>
+                      Primer{DegenOligo}(msa2, 100:119, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0)
+        @test_throws ArgumentError construct_nested_primers(msa; outer_pair = other_outer)
+        overlap_outer = Primer{DegenOligo}(msa, 12:31, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0) =>
+                        Primer{DegenOligo}(msa, 20:39, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0)
+        @test_throws ArgumentError construct_nested_primers(msa; outer_pair = overlap_outer)
     end
 end

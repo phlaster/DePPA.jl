@@ -457,3 +457,27 @@ function Base.show(io::IO, ::MIME"text/plain", pairs::AbstractVector{<:Pair{<:Ab
 
     return nothing
 end
+
+function Base.show(io::IO, x::NestedPrimerPair)
+    print(
+        io,
+        "NestedPrimerPair(outer=",
+        x.outer.first.pos,
+        ":",
+        x.outer.second.pos,
+        ", inner=",
+        x.inner.first.pos,
+        ":",
+        x.inner.second.pos,
+        ")",
+    )
+end
+
+function Base.show(io::IO, ::MIME"text/plain", x::NestedPrimerPair)
+    println(io, "Nested PCR primer pair")
+    print(io, "Outer: ")
+    show(io, MIME"text/plain"(), x.outer)
+    println(io)
+    print(io, "Inner: ")
+    show(io, MIME"text/plain"(), x.inner)
+end

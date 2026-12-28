@@ -369,4 +369,14 @@ end
     out_adp_mime = sprint((io, x) -> show(io, MIME"text/plain"(), x), p_adp)
     @test occursin("Length: 7", out_adp_mime)
     @test occursin("GGG", out_adp_mime)
+
+    # Nested primer pair show
+    p_fwd = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0)
+    p_rev = Primer{DegenOligo}(msa, 5:8, false, Oligo("TGCA"), 3, tm, -5.0, 0.5, 0.0)
+    nested = NestedPrimerPair(p_fwd => p_rev, p_fwd => p_rev)
+    @test occursin("NestedPrimerPair", sprint(show, nested))
+    out_nested = sprint((io, x) -> show(io, MIME"text/plain"(), x), nested)
+    @test occursin("Nested PCR primer pair", out_nested)
+    @test occursin("Outer:", out_nested)
+    @test occursin("Inner:", out_nested)
 end

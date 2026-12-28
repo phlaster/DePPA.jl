@@ -2,7 +2,8 @@ module Primers
 
 export AbstractPrimer
 export Primer
-export construct_primers, best_pairs, export_evrogen
+export construct_primers, best_pairs, construct_nested_primers, export_evrogen
+export NestedPrimerPair
 export miniblast, MiniBlastHit
 export reannotated
 export setAdapters!, getAdapters
@@ -235,6 +236,17 @@ function Primer(
         slack,
         adapter_to_add,
     )
+end
+
+"""
+    NestedPrimerPair
+
+A complete two-round PCR design: an outer flanking pair and an inner pair
+nested inside its amplicon. See [`construct_nested_primers`](@ref).
+"""
+struct NestedPrimerPair
+    outer::Pair{Primer{DegenOligo},Primer{DegenOligo}}
+    inner::Pair{Primer{DegenOligo},Primer{DegenOligo}}
 end
 
 """
@@ -971,6 +983,118 @@ function best_pairs(
         sort!(pairs; by=p -> last(p.second.pos) - first(p.first.pos) + 1)
     end
     return pairs
+end
+
+"""
+    construct_nested_primers(msa::AbstractMSA; kwargs...) -> Vector{NestedPrimerPair}
+
+Construct complete two-round (nested) PCR designs for an MSA: an outer flanking
+primer pair plus the best inner pair strictly inside its amplicon.
+
+# Arguments
+- `msa::AbstractMSA`: The multiple sequence alignment.
+- `inner_margin::Integer=3`: Number of bases to trim from each side of the outer
+  amplicon before searching for inner primers (must be non-negative).
+- `max_outer_pairs::Integer=5`: Maximum number of outer pairs to consider when
+  constructing outer pairs automatically.
+- `outer_pair=nothing`: Optional ready-made external flanking pair. When given,
+  outer construction/pairing is skipped.
+- `outer_construct_kwargs::NamedTuple=(;)`: Keyword arguments passed to
+  [`construct_primers`](@ref) for the outer pair.
+- `outer_pair_kwargs::NamedTuple=(;)`: Keyword arguments passed to
+  [`best_pairs`](@ref) for the outer pair.
+- `inner_construct_kwargs::NamedTuple=(;)`: Keyword arguments passed to
+  [`construct_primers`](@ref) for inner candidates (`nested_pair` is set
+  internally and must not be supplied).
+- `inner_pair_kwargs::NamedTuple=(;)`: Keyword arguments passed to
+  [`best_pairs`](@ref) for inner pairs (`nested_pair` and `sortby` are set
+  internally and must not be supplied).
+- `sortby::Symbol=:tm`: Sorting rule for both outer and inner pairs.
+
+# Returns
+- `Vector{NestedPrimerPair}`: One design per eligible outer pair (best inner
+  pair), ordered by the outer pair order. Outer pairs with no room for an inner
+  primer under `inner_margin` or with no valid inner pair are skipped; if none
+  remain, returns an empty vector.
+
+See also [`NestedPrimerPair`](@ref), [`construct_primers`](@ref),
+[`best_pairs`](@ref), [`Primer`](@ref).
+"""
+function construct_nested_primers(
+    msa::AbstractMSA;
+    inner_margin::Integer = 3,
+    max_outer_pairs::Integer = 5,
+    outer_pair = nothing,
+    outer_construct_kwargs::NamedTuple = (;),
+    outer_pair_kwargs::NamedTuple = (;),
+    inner_construct_kwargs::NamedTuple = (;),
+    inner_pair_kwargs::NamedTuple = (;),
+    sortby::Symbol = :tm,
+)
+    inner_margin >= 0 || throw(ArgumentError("inner_margin must be non-negative"))
+    max_outer_pairs >= 1 || throw(ArgumentError("max_outer_pairs must be at least 1"))
+    allowed_sort_symbols = (:default, :tm_diff, :tm, :startpos, :length)
+    sortby in allowed_sort_symbols ||
+        throw(ArgumentError("Allowed `sortby` values: $allowed_sort_symbols"))
+
+    PairType = Pair{Primer{DegenOligo},Primer{DegenOligo}}
+    outer_pairs = PairType[]
+
+    if isnothing(outer_pair)
+        outer_primers = construct_primers(msa; outer_construct_kwargs...)
+        outer_kw = merge(outer_pair_kwargs, (; sortby = sortby))
+        auto_pairs = best_pairs(outer_primers; outer_kw...)
+        n_outer = min(length(auto_pairs), Int(max_outer_pairs))
+        for k in 1:n_outer
+            push!(outer_pairs, convert(PairType, auto_pairs[k]))
+        end
+    else
+        outer_pair isa Pair || throw(ArgumentError("outer_pair must be a Pair of primers"))
+        fwd = outer_pair.first
+        rev = outer_pair.second
+        (fwd isa AbstractPrimer && rev isa AbstractPrimer) ||
+            throw(ArgumentError("outer_pair must contain two primers"))
+        fwd.is_forward || throw(ArgumentError("outer_pair first primer must be forward"))
+        rev.is_forward && throw(ArgumentError("outer_pair second primer must be reverse"))
+        if root(fwd.msa) != root(msa) || root(rev.msa) != root(msa)
+            throw(ArgumentError("outer_pair must refer to the same MSA"))
+        end
+        L = width(msa)
+        1 <= first(fwd.pos) <= last(fwd.pos) < first(rev.pos) <= last(rev.pos) <= L ||
+            throw(ArgumentError("outer_pair positions must form a valid flanking pair within 1:$L"))
+        push!(outer_pairs, convert(PairType, outer_pair))
+    end
+
+    isempty(outer_pairs) && return NestedPrimerPair[]
+
+    results = NestedPrimerPair[]
+    min_inner_len = minimum(get(inner_construct_kwargs, :length_range, 17:23))
+    for outer in outer_pairs
+        amp_start = first(outer.first.pos)
+        amp_stop = last(outer.second.pos)
+        search_start = amp_start + inner_margin
+        search_end = amp_stop - inner_margin
+        if search_start > search_end || search_end - search_start + 1 < min_inner_len
+            continue
+        end
+
+        inner_construct_kw = merge(
+            inner_construct_kwargs,
+            (; nested_pair = (outer, -inner_margin)),
+        )
+        inner_primers = construct_primers(msa; inner_construct_kw...)
+        isempty(inner_primers) && continue
+
+        inner_pair_kw = merge(
+            inner_pair_kwargs,
+            (; nested_pair = (outer, -inner_margin), sortby = sortby),
+        )
+        inner_best = best_pairs(inner_primers; inner_pair_kw...)
+        isempty(inner_best) && continue
+
+        push!(results, NestedPrimerPair(outer, convert(PairType, inner_best[1])))
+    end
+    return results
 end
 
 function Base.convert(::Type{Primer{T1}}, p::Primer{T2})::Primer{T1} where {T1<:Union{Oligo,DegenOligo},T2<:Union{Oligo,DegenOligo}}
