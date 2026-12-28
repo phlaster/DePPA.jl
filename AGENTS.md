@@ -27,8 +27,10 @@ Module roles (the part that names alone do not tell you):
   views), non-degenerate expansion and sampling helpers.
 - `src/Alignments.jl` — MSA types, consensus/diversity/statistics helpers, MSA
   show style switches.
-- `src/Primers.jl` — primer pairs: construction, scoring/pairing, reannotation,
-  adapters, mini-BLAST hits.
+- `src/Primers.jl` — primer/amplicon type tree (`Primer`, `DifferentialPrimer`,
+  `DifferentialSite`, `Amplicon`, nested and differential amplicons): primer
+  construction, scoring/amplicon assembly, differential sites/amplicons,
+  reannotation, adapters, and `pseudoblast` hits.
 - `src/export_primers.jl` — vendor-format export (`export_evrogen`).
 - `src/show_*.jl` — REPL rendering for MSA, oligos and primers.
 - `src/utils.jl` — shared constants and helpers used by the submodules.

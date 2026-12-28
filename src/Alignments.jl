@@ -108,7 +108,7 @@ A concrete Multiple Sequence Alignment type. Stores sequences, precomputed base
 frequencies/variances, bootstrap count, and the seed used for bootstrap resampling.
 """
 struct MSA <: AbstractMSA
-    seqs::Vector{<:AbstractGapped}
+    seqs::Vector{GappedOligo}
     base_count::Matrix{Float64}
     base_var::Matrix{Float64}
     bootstrap::Int
@@ -140,15 +140,15 @@ end
 A lightweight view into an [`MSA`](@ref), representing a submatrix of rows and columns.
 Row ranges and column ranges are validated against the parent dimensions on construction.
 """
-struct MSAView <: AbstractMSA
-    parent::AbstractMSA
+struct MSAView{P<:AbstractMSA} <: AbstractMSA
+    parent::P
     rows::UnitRange{Int}
     cols::UnitRange{Int}
 
-    function MSAView(parent::AbstractMSA, rows::UnitRange{Int}, cols::UnitRange{Int})
+    function MSAView(parent::P, rows::UnitRange{Int}, cols::UnitRange{Int}) where {P<:AbstractMSA}
         (_valid_msa_range(rows, nseqs(parent)) && _valid_msa_range(cols, length(parent))) ||
             throw(BoundsError(parent, (rows, cols)))
-        return new(parent, rows, cols)
+        return new{P}(parent, rows, cols)
     end
 end
 

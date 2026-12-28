@@ -119,18 +119,30 @@ function Base.show(io::IO, ::MIME"text/plain", primer::AbstractPrimer)
     _show_primer_common(io, primer)
 end
 
-function Base.show(io::IO, ::MIME"text/plain", pp::Pair{<:AbstractPrimer,<:AbstractPrimer})
-    fwd, rev = pp.first, pp.second
+function _show_amplicon_fallback(io, amp::Amplicon)
+    print(io, "Amplicon(")
+    show(io, amp.forward)
+    print(io, ", ")
+    show(io, amp.reverse)
+    print(io, ")")
+end
+
+function Base.show(io::IO, amp::Amplicon)
+    print(io, "Amplicon(", amp.forward.pos, " => ", amp.reverse.pos, ")")
+end
+
+function Base.show(io::IO, ::MIME"text/plain", pp::Amplicon)
+    fwd, rev = pp.forward, pp.reverse
 
     if !fwd.is_forward || rev.is_forward
-        invoke(show, Tuple{IO,MIME"text/plain",Pair}, io, MIME"text/plain"(), pp)
+        _show_amplicon_fallback(io, pp)
         return
     end
 
     try
         msa = fwd.msa
         if rev.msa !== msa
-            invoke(show, Tuple{IO,MIME"text/plain",Pair}, io, MIME"text/plain"(), pp)
+            _show_amplicon_fallback(io, pp)
             return
         end
 
@@ -140,7 +152,7 @@ function Base.show(io::IO, ::MIME"text/plain", pp::Pair{<:AbstractPrimer,<:Abstr
         amp_end = last(rev.pos)
         amp_len = amp_end - amp_start + 1
         overlap = last(fwd.pos) >= first(rev.pos) ? "!!! OVERLAPPING !!! " : ""
-        header = "$(overlap)PCR primer pair for $N seq. MSA, amplicon: $amp_start:$amp_end ($(amp_len)bp)"
+        header = "$(overlap)PCR amplicon for $N seq. MSA: $amp_start:$amp_end ($(amp_len)bp)"
         println(io, header)
 
         term_width = displaysize(io)[2] - 1
@@ -210,7 +222,7 @@ function Base.show(io::IO, ::MIME"text/plain", pp::Pair{<:AbstractPrimer,<:Abstr
             " °C",
         )
     catch e
-        invoke(show, Tuple{IO,MIME"text/plain",Pair}, io, MIME"text/plain"(), pp)
+        _show_amplicon_fallback(io, pp)
     end
 end
 
@@ -347,20 +359,21 @@ function Base.show(io::IO, ::MIME"text/plain", primers::AbstractVector{<:Abstrac
     return nothing
 end
 
-function Base.show(io::IO, ::MIME"text/plain", pairs::AbstractVector{<:Pair{<:AbstractPrimer, <:AbstractPrimer}})
-    isempty(pairs) && (print(io, "Empty primer pair vector"); return)
+function Base.show(io::IO, ::MIME"text/plain", amplicons::AbstractVector{<:Amplicon})
+    pairs = amplicons
+    isempty(pairs) && (print(io, "Empty amplicon vector"); return)
 
     npairs = length(pairs)
-    anymsa = root(first(pairs).first.msa)
+    anymsa = root(first(pairs).forward.msa)
 
     same_msa = all(
-        p.first.is_forward && !p.second.is_forward &&
-            root(p.first.msa) == anymsa && root(p.second.msa) == anymsa
+        p.forward.is_forward && !p.reverse.is_forward &&
+            root(p.forward.msa) == anymsa && root(p.reverse.msa) == anymsa
         for p in pairs
     )
 
     if !same_msa
-        println(io, "Vector of $npairs primer pairs:")
+        println(io, "Vector of $npairs amplicons:")
         for p in pairs
             print(io, "  ")
             show(io, p)
@@ -388,7 +401,7 @@ function Base.show(io::IO, ::MIME"text/plain", pairs::AbstractVector{<:Pair{<:Ab
     end
 
     function tm_str(i)
-        fwd, rev = pairs[i]
+        fwd, rev = pairs[i].forward, pairs[i].reverse
         mean_tm = (fwd.tm.mean + rev.tm.mean) / 2
         delta_tm = abs(fwd.tm.mean - rev.tm.mean) / 2
         return string(round(mean_tm, digits = 1), "±", round(delta_tm, digits = 1))
@@ -408,7 +421,7 @@ function Base.show(io::IO, ::MIME"text/plain", pairs::AbstractVector{<:Pair{<:Ab
     scale = L == 1 ? 0.0 : (eq_len - 1) / (L - 1.0)
 
     function pair_line(i)
-        fwd, rev = pairs[i]
+        fwd, rev = pairs[i].forward, pairs[i].reverse
         amp_start = first(fwd.pos)
         amp_end = last(rev.pos)
         amp_len = amp_end - amp_start + 1
@@ -451,33 +464,145 @@ function Base.show(io::IO, ::MIME"text/plain", pairs::AbstractVector{<:Pair{<:Ab
     end
     append!(lines, (pair_line(i) for i in bottom_idx))
 
-    println(io, "$npairs PCR primer pairs for $(nseqs(anymsa)) seq. MSA:")
+    println(io, "$npairs PCR amplicons for $(nseqs(anymsa)) seq. MSA:")
     println(io, " "^(lab_w + 1), bar, lpad("Tm °C", tm_w))
     print(io, join(lines, '\n'))
 
     return nothing
 end
 
-function Base.show(io::IO, x::NestedPrimerPair)
+function Base.show(io::IO, x::NestedAmplicon)
     print(
         io,
-        "NestedPrimerPair(outer=",
-        x.outer.first.pos,
+        "NestedAmplicon(outer=",
+        x.outer.forward.pos,
         ":",
-        x.outer.second.pos,
+        x.outer.reverse.pos,
         ", inner=",
-        x.inner.first.pos,
+        x.inner.forward.pos,
         ":",
-        x.inner.second.pos,
+        x.inner.reverse.pos,
         ")",
     )
 end
 
-function Base.show(io::IO, ::MIME"text/plain", x::NestedPrimerPair)
-    println(io, "Nested PCR primer pair")
+function Base.show(io::IO, ::MIME"text/plain", x::NestedAmplicon)
+    println(io, "Nested PCR amplicon")
     print(io, "Outer: ")
     show(io, MIME"text/plain"(), x.outer)
     println(io)
     print(io, "Inner: ")
     show(io, MIME"text/plain"(), x.inner)
+end
+
+function Base.show(io::IO, d::DifferentialSite)
+    dir = d.subset_primer.is_forward ? "forward" : "reverse"
+    print(
+        io,
+        "DifferentialSite(",
+        dir,
+        ", subset=",
+        d.subset_primer.pos,
+        ", other=",
+        d.other_primer.pos,
+        ", discrimination=",
+        round(d.discrimination, digits = 3),
+        ")",
+    )
+end
+
+function Base.show(io::IO, ::MIME"text/plain", d::DifferentialSite)
+    dir = d.subset_primer.is_forward ? "forward" : "reverse"
+    println(io, "Differential primer site (", dir, ")")
+    println(
+        io,
+        "  Subset primer: ",
+        d.subset_primer.pos,
+        " ",
+        String(d.subset_primer.consensus),
+        " (binding=",
+        round(d.subset_primer.target_binding, digits = 3),
+        ", cross=",
+        round(d.subset_primer.cross_binding, digits = 3),
+        ")",
+    )
+    println(
+        io,
+        "  Other primer:  ",
+        d.other_primer.pos,
+        " ",
+        String(d.other_primer.consensus),
+        " (binding=",
+        round(d.other_primer.target_binding, digits = 3),
+        ", cross=",
+        round(d.other_primer.cross_binding, digits = 3),
+        ")",
+    )
+    print(io, "  Discrimination: ", round(d.discrimination, digits = 3))
+end
+
+function Base.show(io::IO, p::DifferentialAmplicon)
+    print(
+        io,
+        "DifferentialAmplicon(amplicon=",
+        first(p.subset.forward.pos),
+        ":",
+        last(p.subset.reverse.pos),
+        ", discrimination=",
+        round(p.discrimination, digits = 3),
+        ")",
+    )
+end
+
+function Base.show(io::IO, ::MIME"text/plain", p::DifferentialAmplicon)
+    println(io, "Differential amplicon")
+    println(
+        io,
+        "  Subset amplicon: ",
+        p.subset.forward.pos,
+        " .. ",
+        p.subset.reverse.pos,
+        " (binding=",
+        round(p.subset_binding, digits = 3),
+        ", cross=",
+        round(p.subset_cross_binding, digits = 3),
+        ")",
+    )
+    println(
+        io,
+        "  Other amplicon:  ",
+        p.other.forward.pos,
+        " .. ",
+        p.other.reverse.pos,
+        " (binding=",
+        round(p.other_binding, digits = 3),
+        ", cross=",
+        round(p.other_cross_binding, digits = 3),
+        ")",
+    )
+    print(io, "  Discrimination: ", round(p.discrimination, digits = 3))
+end
+
+function Base.show(io::IO, n::NestedDifferentialAmplicon)
+    print(
+        io,
+        "NestedDifferentialAmplicon(outer=",
+        first(n.outer.subset.forward.pos),
+        ":",
+        last(n.outer.subset.reverse.pos),
+        ", inner=",
+        first(n.inner.subset.forward.pos),
+        ":",
+        last(n.inner.subset.reverse.pos),
+        ")",
+    )
+end
+
+function Base.show(io::IO, ::MIME"text/plain", n::NestedDifferentialAmplicon)
+    println(io, "Nested differential amplicon")
+    print(io, "Outer: ")
+    show(io, MIME"text/plain"(), n.outer)
+    println(io)
+    print(io, "Inner: ")
+    show(io, MIME"text/plain"(), n.inner)
 end

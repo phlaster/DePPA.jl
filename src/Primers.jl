@@ -1,12 +1,16 @@
 module Primers
 
 export AbstractPrimer
-export Primer
+export AbstractAmplicon, AbstractNestedAmplicon
+export Primer, DifferentialPrimer
 export construct_primers, best_pairs, construct_nested_primers, export_evrogen
-export NestedPrimerPair
-export miniblast, MiniBlastHit
+export Amplicon, NestedAmplicon
+export DifferentialSite, DifferentialAmplicon, NestedDifferentialAmplicon
+export construct_differential_primers, construct_differential_amplicons,
+    construct_nested_differential_primers
+export pseudoblast, PseudoBlastHit
 export reannotated
-export setAdapters!, getAdapters
+export setAdapters!, getAdapters, PrimerAdapters
 
 using ..Utils
 using ..Oligos
@@ -15,20 +19,35 @@ using ..Alignments
 using ProgressMeter
 using Statistics
 
-const GLOBAL_ADAPTERS = Ref{Union{Nothing,Pair{Oligo,Oligo}}}(nothing)
+struct PrimerAdapters
+    forward::Oligo
+    reverse::Oligo
+end
+
+function PrimerAdapters(forward::AbstractString, reverse::AbstractString)
+    return PrimerAdapters(
+        Oligo(forward, "Custom Fwd Adapter"),
+        Oligo(reverse, "Custom Rev Adapter"),
+    )
+end
+
+Base.:(==)(a::PrimerAdapters, b::PrimerAdapters) =
+    a.forward == b.forward && a.reverse == b.reverse
+
+const GLOBAL_ADAPTERS = Ref{Union{Nothing,PrimerAdapters}}(nothing)
 
 """
     setAdapters!() -> Nothing
-    setAdapters!(adapters::Pair{<:Oligo, <:Oligo}) -> Nothing
-    setAdapters!(adapters::Pair{<:AbstractString, <:AbstractString}) -> Nothing
+    setAdapters!(adapters::PrimerAdapters) -> Nothing
+    setAdapters!(forward::AbstractString, reverse::AbstractString) -> Nothing
 
-Set the global adapter sequences to be automatically appended to the 5' ends of primers 
-during `construct_primers`. 
+Set the global adapter sequences to be automatically prepended to the 5' ends of primers
+during `construct_primers`.
 
 # Arguments
 - `()`: Resets the global adapters to `nothing` (no adapters will be added).
-- `adapters::Pair{<:Oligo, <:Oligo}`: A custom pair of valid `Oligo` sequences.
-- `adapters::Pair{<:AbstractString, <:AbstractString}`: A custom pair of strings (will be converted to `Oligo`).
+- `adapters::PrimerAdapters`: Forward and reverse adapter reagents.
+- `(forward, reverse)`: Convenience form accepting two adapter strings.
 
 # Details
 When global adapters are set, `construct_primers` will automatically concatenate them to 
@@ -40,19 +59,16 @@ function setAdapters!()::Nothing
     return nothing
 end
 
-function setAdapters!(adapters::Pair{<:Oligo,<:Oligo})::Nothing
+function setAdapters!(adapters::PrimerAdapters)::Nothing
     GLOBAL_ADAPTERS[] = adapters
     return nothing
 end
 
-function setAdapters!(adapters::Pair{<:AbstractString,<:AbstractString})::Nothing
-    setAdapters!(Oligo(adapters.first, "Custom Fwd Adapter") => Oligo(
-        adapters.second,
-        "Custom Rev Adapter",
-    ))
+function setAdapters!(forward::AbstractString, reverse::AbstractString)::Nothing
+    return setAdapters!(PrimerAdapters(forward, reverse))
 end
 
-getAdapters()::Union{Nothing,Pair{Oligo,Oligo}} = GLOBAL_ADAPTERS[]
+getAdapters()::Union{Nothing,PrimerAdapters} = GLOBAL_ADAPTERS[]
 
 """
     AbstractPrimer{T<:Union{Oligo,DegenOligo}}
@@ -62,6 +78,89 @@ Represent the abstract supertype for PCR primers.
 See also [`Primer`](@ref).
 """
 abstract type AbstractPrimer{T<:Union{Oligo,DegenOligo}} end
+
+"""
+    AbstractAmplicon
+
+Abstract supertype for PCR amplicon/design objects. An `Amplicon` represents one
+PCR reaction/library with a forward and reverse primer; nested and differential
+amplicon designs also subtype this hierarchy.
+"""
+abstract type AbstractAmplicon end
+
+"""
+    AbstractNestedAmplicon <: AbstractAmplicon
+
+Abstract supertype for two-round nested primer designs (`NestedAmplicon` and
+`NestedDifferentialAmplicon`).
+"""
+abstract type AbstractNestedAmplicon <: AbstractAmplicon end
+
+"""
+    Amplicon{F<:AbstractPrimer,R<:AbstractPrimer}
+
+One PCR reaction/library: a forward primer and a reverse primer. Either primer
+may be an ordinary `Primer` or a `DifferentialPrimer`.
+"""
+struct Amplicon{F<:AbstractPrimer,R<:AbstractPrimer} <: AbstractAmplicon
+    forward::F
+    reverse::R
+end
+
+"""
+    DifferentialPrimer{T,P<:AbstractPrimer{T}} <: AbstractPrimer{T}
+
+A primer reagent with selective affinity to a subset of MSA sequences. Wraps an
+underlying `Primer` and forwards the `AbstractPrimer` property interface
+(`msa`, `pos`, `is_forward`, `consensus`, `tm`, `dg`, `gc`, etc.) while carrying
+target/other row indices and binding/discrimination scores.
+"""
+struct DifferentialPrimer{T<:Union{Oligo,DegenOligo},P<:AbstractPrimer{T}} <: AbstractPrimer{T}
+    primer::P
+    target_indices::Vector{Int}
+    other_indices::Vector{Int}
+    target_binding::Float64
+    cross_binding::Float64
+    discrimination::Float64
+end
+
+function DifferentialPrimer(
+    primer::P,
+    target_indices::AbstractVector{<:Integer},
+    other_indices::AbstractVector{<:Integer},
+    target_binding::Real,
+    cross_binding::Real,
+    discrimination::Real,
+) where {T,P<:AbstractPrimer{T}}
+    return DifferentialPrimer{T,P}(
+        primer,
+        Int[Int(i) for i in target_indices],
+        Int[Int(i) for i in other_indices],
+        Float64(target_binding),
+        Float64(cross_binding),
+        Float64(discrimination),
+    )
+end
+
+function Base.getproperty(d::DifferentialPrimer, s::Symbol)
+    if s === :primer || s === :target_indices || s === :other_indices ||
+       s === :target_binding || s === :cross_binding || s === :discrimination
+        return getfield(d, s)
+    end
+    return getproperty(getfield(d, :primer), s)
+end
+
+function Base.propertynames(d::DifferentialPrimer, private::Bool = false)
+    return (
+        propertynames(getfield(d, :primer), private)...,
+        :primer,
+        :target_indices,
+        :other_indices,
+        :target_binding,
+        :cross_binding,
+        :discrimination,
+    )
+end
 
 """
     Primer{T} <: AbstractPrimer{T}
@@ -203,7 +302,7 @@ function Primer(
     max_dg_drop::Real=1.0,
     adapter_pair=GLOBAL_ADAPTERS[],
     descr="Primer for $(nseqs(msa)) seq MSA at positions $interval",
-)::Primer{DegenOligo}
+)::Union{Primer{Oligo},Primer{DegenOligo}}
     _cons = consensus_degen(msa, interval; slack=slack)
     gapped_cons = is_forward ? _cons : _ext_revcomp(_cons)
 
@@ -229,7 +328,7 @@ function Primer(
     adapter_to_add = nothing
 
     if !isnothing(adapter_pair)
-        adapter_to_add = is_forward ? adapter_pair.first : adapter_pair.second
+        adapter_to_add = is_forward ? adapter_pair.forward : adapter_pair.reverse
         full_oligo = adapter_to_add * underlying_oligo
 
         final_dg = _ext_dg(full_oligo; max_samples=max_samples, temp=Tm.mean)
@@ -239,11 +338,13 @@ function Primer(
         end
     end
 
-    return Primer{DegenOligo}(
+    consensus_out = n_unique_oligos(underlying_oligo) == 1 ?
+                    Oligo(underlying_oligo) : underlying_oligo
+    return Primer{typeof(consensus_out)}(
         msa,
         interval,
         is_forward,
-        underlying_oligo,
+        consensus_out,
         tail_length,
         Tm,
         final_dg,
@@ -254,29 +355,29 @@ function Primer(
 end
 
 """
-    NestedPrimerPair
+    NestedAmplicon
 
 A complete two-round PCR design: an outer flanking pair and an inner pair
 nested inside its amplicon. See [`construct_nested_primers`](@ref).
 """
-struct NestedPrimerPair
-    outer::Pair{Primer{DegenOligo},Primer{DegenOligo}}
-    inner::Pair{Primer{DegenOligo},Primer{DegenOligo}}
+struct NestedAmplicon{O<:AbstractAmplicon,I<:AbstractAmplicon} <: AbstractNestedAmplicon
+    outer::O
+    inner::I
 end
 
 """
     reannotated(primer::AbstractPrimer, annotation::AbstractString) -> Primer
-    reannotated(pair::Pair{<:AbstractPrimer, <:AbstractPrimer}, annotation::AbstractString) -> Pair{Primer}
+    reannotated(amplicon::Amplicon, annotation::AbstractString) -> Amplicon
 
-Create a new primer (or primer pair) with the updated description (annotation).
+Create a new primer or amplicon with the updated description (annotation).
 Since Julia structs are immutable, a new object is returned rather than mutating the existing one in-place.
 
 # Arguments
-- `primer` / `pair`: A single primer or a primer pair.
+- `primer` / `amplicon`: A single primer, differential primer, or amplicon.
 - `annotation::AbstractString`: The new description string.
 
 # Returns
-- A new `Primer` or `Pair{Primer, Primer}` with the updated description.
+- A new `Primer`/`DifferentialPrimer` or `Amplicon` with the updated description.
 """
 function reannotated(primer::Primer{T}, annotation::AbstractString)::Primer{T} where {T<:Union{Oligo,DegenOligo}}
     new_consensus = T(String(primer.consensus), String(annotation))
@@ -295,11 +396,29 @@ function reannotated(primer::Primer{T}, annotation::AbstractString)::Primer{T} w
     )
 end
 
-function reannotated(
-    pair::Pair{<:AbstractPrimer,<:AbstractPrimer},
-    annotation::AbstractString,
-)
-    return reannotated(pair.first, annotation) => reannotated(pair.second, annotation)
+function reannotated(d::DifferentialPrimer, annotation::AbstractString)
+    return DifferentialPrimer(
+        reannotated(d.primer, annotation),
+        d.target_indices,
+        d.other_indices,
+        d.target_binding,
+        d.cross_binding,
+        d.discrimination,
+    )
+end
+
+function reannotated(amplicon::Amplicon, annotation::AbstractString)
+    return Amplicon(
+        reannotated(amplicon.forward, annotation),
+        reannotated(amplicon.reverse, annotation),
+    )
+end
+
+function reannotated(nested::NestedAmplicon, annotation::AbstractString)
+    return NestedAmplicon(
+        reannotated(nested.outer, annotation),
+        reannotated(nested.inner, annotation),
+    )
 end
 
 # These are overloaded in ext/SeqFoldExt.jl to load SeqFold.jl library dynamically
@@ -438,23 +557,33 @@ function _has_nonspecific_match(
 end
 
 """
-    MiniBlastHit
+    PseudoBlastHit
 
-Represents a single hit returned by the `miniblast` function.
+Represents a single hit returned by the `pseudoblast` function.
 
 # Fields
 - `pos::UnitRange{Int}`: The start and end positions of the match in the MSA (1-based).
 - `strand::Symbol`: The strand of the match (`:forward` or `:reverse`).
 - `identity::Float64`: The average match probability (0.0 to 1.0).
 """
-struct MiniBlastHit
+struct PseudoBlastHit
     pos::UnitRange{Int}
     strand::Symbol
     identity::Float64
+
+    function PseudoBlastHit(pos::UnitRange{Int}, strand::Symbol, identity::Real)
+        1 <= first(pos) <= last(pos) ||
+            throw(ArgumentError("pos must be a non-empty 1-based UnitRange"))
+        strand in (:forward, :reverse) ||
+            throw(ArgumentError("strand must be :forward or :reverse"))
+        isfinite(identity) && 0 <= identity <= 1 ||
+            throw(ArgumentError("identity must be finite and in [0, 1]"))
+        return new(pos, strand, Float64(identity))
+    end
 end
 
 """
-    miniblast(target_msa::AbstractMSA, query::AbstractString, threshold=0.75) -> Vector{MiniBlastHit}
+    pseudoblast(target_msa::AbstractMSA, query::AbstractString, threshold=0.75) -> Vector{PseudoBlastHit}
 
 Search for high-probability matches of `query` within `target_msa` using a probabilistic sliding window.
 Evaluates both forward and reverse complement orientations of the query.
@@ -466,13 +595,13 @@ Evaluates both forward and reverse complement orientations of the query.
 - `threshold::Real=0.75`: Minimum average match probability (identity) required to report a hit.
 
 # Returns
-- `Vector{MiniBlastHit}`: A list of matches sorted by identity (descending).
+- `Vector{PseudoBlastHit}`: A list of matches sorted by identity (descending).
 """
-function miniblast(
+function pseudoblast(
     target_msa::AbstractMSA,
     query::AbstractString,
     threshold::Real=0.75,
-)::Vector{MiniBlastHit}
+)::Vector{PseudoBlastHit}
     0 <= threshold <= 1 || throw(ArgumentError("threshold must be in [0,1]"))
     function _search_strand!(hits, probs, bc, L, plen, threshold, strand)
         abs_match_threshold = plen * threshold
@@ -503,7 +632,7 @@ function miniblast(
 
             if valid && match_score >= abs_match_threshold
                 identity = match_score / plen
-                push!(hits, MiniBlastHit(startpos:(startpos+plen-1), strand, identity))
+                push!(hits, PseudoBlastHit(startpos:(startpos+plen-1), strand, identity))
             end
         end
     end
@@ -511,10 +640,10 @@ function miniblast(
     q_oligo = DegenOligo(query)
     plen = length(q_oligo)
     L = width(target_msa)
-    (iszero(plen) || plen > L) && return MiniBlastHit[]
+    (iszero(plen) || plen > L) && return PseudoBlastHit[]
     bc = get_base_count(target_msa)
 
-    hits = MiniBlastHit[]
+    hits = PseudoBlastHit[]
     _search_strand!(hits, _sequence_probs(String(q_oligo)), bc, L, plen, threshold, :forward)
     _search_strand!(hits, _sequence_probs(String(_ext_revcomp(q_oligo))), bc, L, plen, threshold, :reverse)
 
@@ -522,23 +651,23 @@ function miniblast(
     return hits
 end
 
-function miniblast(
+function pseudoblast(
     target_msa::AbstractMSA,
     query::AbstractPrimer,
     threshold::Real=0.75,
-)::Vector{MiniBlastHit}
-    return miniblast(target_msa, query.consensus, threshold)
+)::Vector{PseudoBlastHit}
+    return pseudoblast(target_msa, query.consensus, threshold)
 end
 
 
-const NestedPairType = Union{
+const NestedAmpliconType = Union{
     Nothing,
-    Tuple{Pair{<:AbstractPrimer,<:AbstractPrimer},Integer},
+    Tuple{Amplicon,Integer},
 }
 const NegativeMSAType = AbstractVector{<:Tuple{<:AbstractMSA,<:Real}}
 
 """
-    construct_primers(msa::AbstractMSA; kwargs...) -> Vector{Primer{DegenOligo}}
+    construct_primers(msa::AbstractMSA; kwargs...) -> Vector{Union{Primer{Oligo},Primer{DegenOligo}}}
 
 Construct a list of candidate primers (both forward and reverse) from an MSA based on thermodynamic, conservation, and specificity filters.
 
@@ -559,16 +688,16 @@ Construct a list of candidate primers (both forward and reverse) from an MSA bas
 - `tm_conds=:pcr`: Thermodynamic conditions for Tm calculation.
 - `dg_temp::Real=mean(tm_range)`: Temperature for ΔG calculation.
 - `offtarget_reject_threshold::Real=0.75`: Maximum allowed average match probability for off-target binding **in the original MSA**. If a candidate primer matches another region in the MSA (outside its target interval) with an average probability greater than or equal to this threshold, it is discarded. Checks both forward and reverse complement orientations. This threshold does **not** apply to `negative_msa` alignments — each of those carries its own individual threshold.
-- `adapter_pair`: Optional adapter pair from `GLOBAL_ADAPTERS[]`.
+- `adapter_pair`: Optional [`PrimerAdapters`](@ref) from `GLOBAL_ADAPTERS[]`.
 - `max_dg_drop::Real=1.0`: Maximum allowed ΔG drop when adapter is appended.
 - `negative_msa::Vector{Tuple{<:AbstractMSA, <:Real}}=Tuple{<:AbstractMSA, <:Real}[]`: A vector of tuples, each containing a negative alignment and its **individual** off-target reject threshold. Candidate primers are checked against each alignment using its corresponding threshold, and any primer matching with an average probability greater than or equal to that threshold is discarded.
-- `nested_pair::Union{Nothing, Tuple{Pair{<:AbstractPrimer, <:AbstractPrimer}, Integer}}=nothing`: An optional tuple specifying a flanking primer pair and an offset for nested PCR design.
+- `nested_pair::Union{Nothing, Tuple{Amplicon, Integer}}=nothing`: An optional tuple specifying a flanking amplicon (forward/reverse pair) and an offset for nested PCR design.
   - If `nothing` or `offset == 0`, constructs primers across the entire MSA.
   - If `offset < 0`, constructs primers strictly inside the flanking pair's amplicon boundaries, shrunk by the absolute value of the offset.
   - If `offset > 0`, constructs forward primers upstream of the flanking amplicon (with the given offset) and reverse primers downstream.
 
 # Returns
-- `Vector{Primer{DegenOligo}}`: A list of valid candidate primers (mixed forward and reverse).
+- `Vector{Union{Primer{Oligo}, Primer{DegenOligo}}}`: A list of valid candidate primers (mixed forward and reverse; non-degenerate consensus yields `Primer{Oligo}`, degenerate yields `Primer{DegenOligo}`).
 
 See also [`best_pairs`](@ref), [`Primer`](@ref), [`consensus_degen`](@ref).
 """
@@ -592,7 +721,7 @@ function construct_primers(
     adapter_pair = GLOBAL_ADAPTERS[],
     max_dg_drop::Real = 1.0,
     negative_msa::NegativeMSAType = Tuple{MSA,Float64}[],
-    nested_pair::NestedPairType = nothing,
+    nested_pair::NestedAmpliconType = nothing,
 )
 
     0 ≤ slack < 1 || throw(ArgumentError("slack must be in [0,1)"))
@@ -632,12 +761,12 @@ function construct_primers(
     offset = 0
     if !isnothing(nested_pair)
         flanking_pair, offset = nested_pair
-        if root(flanking_pair.first.msa) != root(msa) ||
-           root(flanking_pair.second.msa) != root(msa)
-            throw(ArgumentError("Flanking pair must refer to the same MSA"))
+        if root(flanking_pair.forward.msa) != root(msa) ||
+           root(flanking_pair.reverse.msa) != root(msa)
+            throw(ArgumentError("Flanking amplicon must refer to the same MSA"))
         end
-        amp_start = first(flanking_pair.first.pos)
-        amp_stop = last(flanking_pair.second.pos)
+        amp_start = first(flanking_pair.forward.pos)
+        amp_stop = last(flanking_pair.reverse.pos)
         1 <= amp_start <= amp_stop <= L ||
             throw(ArgumentError(
                 "Flanking pair positions ($amp_start:$amp_stop) are out of MSA bounds (1:$L)",
@@ -834,7 +963,7 @@ function construct_primers(
         adapter_to_add = nothing
 
         if !isnothing(adapter_pair)
-            adapter_to_add = is_forward ? adapter_pair.first : adapter_pair.second
+            adapter_to_add = is_forward ? adapter_pair.forward : adapter_pair.reverse
             full_oligo = adapter_to_add * cons
 
             final_dg = _ext_dg(full_oligo; max_samples=max_samples, temp=Tm.mean)
@@ -844,11 +973,11 @@ function construct_primers(
             end
         end
 
-        return Primer{DegenOligo}(
+        return Primer{typeof(cons)}(
             msa,
             interval,
             is_forward,
-            DegenOligo(cons),
+            cons,
             tail_len,
             Tm,
             final_dg,
@@ -866,7 +995,7 @@ function construct_primers(
         barlen=10,
     )
     l = ReentrantLock()
-    primers = Primer{DegenOligo}[]
+    primers = Union{Primer{Oligo},Primer{DegenOligo}}[]
 
     Threads.@threads for (interval, is_forward) in candidates
         p = _evaluate(interval, is_forward)
@@ -886,30 +1015,30 @@ function construct_primers(
 end
 
 """
-    best_pairs(primers::Vector{<:AbstractPrimer}; kwargs...) -> Vector{Pair{Primer{DegenOligo}}}
+    best_pairs(primers::Vector{<:AbstractPrimer}; kwargs...) -> Vector{Amplicon}
 
-Find the best matching pairs of forward and reverse primers from a single vector of mixed primers.
+Find the best matching amplicons (forward + reverse primer) from a single vector of mixed primers.
 
 # Arguments
 - `primers::Vector{<:AbstractPrimer}`: A list of primers containing both forward and reverse primers (e.g., output from `construct_primers`).
 - `amplicon_len::AbstractRange{<:Integer}=0:9999`: Allowed range for the total amplicon length (non-negative, ordered).
 - `max_tm_diff::Real=4.0`: Maximum allowed difference in mean Tm between forward and reverse primers (finite, non-negative).
-- `nested_pair::Union{Nothing, Tuple{Pair{<:AbstractPrimer, <:AbstractPrimer}, Int}}=nothing`: An optional tuple specifying a flanking primer pair and an offset for nested PCR design.
+- `nested_pair::Union{Nothing, Tuple{Amplicon, Int}}=nothing`: An optional tuple specifying a flanking amplicon and an offset for nested PCR design.
   - If `nothing` or `offset == 0`, performs normal pairing.
-  - If `offset < 0`, only pairs entirely inside the flanking pair's amplicon (minus the offset margin) are considered.
-  - If `offset > 0`, only pairs with the forward primer upstream and reverse primer downstream of the flanking amplicon (plus the offset margin) are considered.
+  - If `offset < 0`, only amplicons entirely inside the flanking amplicon (minus the offset margin) are considered.
+  - If `offset > 0`, only amplicons with the forward primer upstream and reverse primer downstream of the flanking amplicon (plus the offset margin) are considered.
 - `sortby::Symbol`: rule to sort the resulting vector (`:default`, `:tm_diff`, `:tm`, `:startpos`, `:length`).
 
 # Returns
-- `Vector{Pair{Primer{DegenOligo}, Primer{DegenOligo}}}`: A sorted list of valid primer pairs, ordered by the smallest difference in mean Tm.
+- `Vector{Amplicon}`: A sorted list of valid amplicons, ordered by the smallest difference in mean Tm.
 
-See also [`construct_primers`](@ref), [`Primer`](@ref).
+See also [`construct_primers`](@ref), [`Primer`](@ref), [`Amplicon`](@ref).
 """
 function best_pairs(
     primers::AbstractVector{<:AbstractPrimer};
     amplicon_len::AbstractRange{<:Integer}=0:9999,
     max_tm_diff::Real=4.0,
-    nested_pair::NestedPairType=nothing,
+    nested_pair::NestedAmpliconType=nothing,
     sortby::Symbol=:default
 )
     allowed_sort_symbols = (:default, :tm_diff, :tm, :startpos, :length)
@@ -919,13 +1048,13 @@ function best_pairs(
     first(amplicon_len) >= 0 && first(amplicon_len) <= last(amplicon_len) ||
         throw(ArgumentError("amplicon_len must be a non-negative ordered range"))
 
-    isempty(primers) && return Pair{Primer{DegenOligo},Primer{DegenOligo}}[]
+    isempty(primers) && return Amplicon[]
 
     # Separate forwards and reverses
     forwards = [p for p in primers if p.is_forward]
     reverses = [p for p in primers if !p.is_forward]
 
-    (isempty(forwards) || isempty(reverses)) && return Pair{Primer{DegenOligo},Primer{DegenOligo}}[]
+    (isempty(forwards) || isempty(reverses)) && return Amplicon[]
 
     anymsa = root(first(primers).msa)
     all(root(p.msa) == anymsa for p in primers) ||
@@ -938,15 +1067,15 @@ function best_pairs(
     nested_offset = 0
 
     if !isnothing(nested_pair)
-        flanking_pair, offset = nested_pair
+        flanking_amp, offset = nested_pair
 
-        if root(flanking_pair.first.msa) != anymsa ||
-           root(flanking_pair.second.msa) != anymsa
-            throw(ArgumentError("Flanking pair must refer to the same MSA as the primers"))
+        if root(flanking_amp.forward.msa) != anymsa ||
+           root(flanking_amp.reverse.msa) != anymsa
+            throw(ArgumentError("Flanking amplicon must refer to the same MSA as the primers"))
         end
 
-        nested_amp_start = first(flanking_pair.first.pos)
-        nested_amp_stop = last(flanking_pair.second.pos)
+        nested_amp_start = first(flanking_amp.forward.pos)
+        nested_amp_stop = last(flanking_amp.reverse.pos)
         nested_offset = offset
 
         1 <= nested_amp_start <= nested_amp_stop <= L ||
@@ -986,7 +1115,7 @@ function best_pairs(
         use_nested = true
     end
 
-    pairs = Pair{Primer{DegenOligo},Primer{DegenOligo}}[]
+    pairs = Amplicon[]
 
     total_comparisons = length(forwards) * length(reverses)
     @showprogress desc=rpad("Paring…", 20) enabled=(total_comparisons > 10000) barlen=10 for f in forwards
@@ -1019,27 +1148,27 @@ function best_pairs(
                 end
             end
 
-            push!(pairs, f => r)
+            push!(pairs, Amplicon(f, r))
         end
     end
 
     if sortby == :default || sortby == :tm_diff
-        sort!(pairs; by=p -> abs(p.first.tm.mean - p.second.tm.mean))
+        sort!(pairs; by = a -> abs(a.forward.tm.mean - a.reverse.tm.mean))
     elseif sortby == :tm
-        sort!(pairs; by=p -> (p.first.tm.mean + p.second.tm.mean)/2)
+        sort!(pairs; by = a -> (a.forward.tm.mean + a.reverse.tm.mean) / 2)
     elseif sortby == :startpos
-        sort!(pairs; by=p -> first(p.first.pos))
+        sort!(pairs; by = a -> first(a.forward.pos))
     elseif sortby == :length
-        sort!(pairs; by=p -> last(p.second.pos) - first(p.first.pos) + 1)
+        sort!(pairs; by = a -> last(a.reverse.pos) - first(a.forward.pos) + 1)
     end
     return pairs
 end
 
 """
-    construct_nested_primers(msa::AbstractMSA; kwargs...) -> Vector{NestedPrimerPair}
+    construct_nested_primers(msa::AbstractMSA; kwargs...) -> Vector{NestedAmplicon}
 
 Construct complete two-round (nested) PCR designs for an MSA: an outer flanking
-primer pair plus the best inner pair strictly inside its amplicon.
+outer amplicon plus the best inner pair strictly inside its amplicon.
 
 # Arguments
 - `msa::AbstractMSA`: The multiple sequence alignment.
@@ -1062,12 +1191,12 @@ primer pair plus the best inner pair strictly inside its amplicon.
 - `sortby::Symbol=:tm`: Sorting rule for both outer and inner pairs.
 
 # Returns
-- `Vector{NestedPrimerPair}`: One design per eligible outer pair (best inner
+- `Vector{NestedAmplicon}`: One design per eligible outer pair (best inner
   pair), ordered by the outer pair order. Outer pairs with no room for an inner
   primer under `inner_margin` or with no valid inner pair are skipped; if none
   remain, returns an empty vector.
 
-See also [`NestedPrimerPair`](@ref), [`construct_primers`](@ref),
+See also [`NestedAmplicon`](@ref), [`construct_primers`](@ref),
 [`best_pairs`](@ref), [`Primer`](@ref).
 """
 function construct_nested_primers(
@@ -1087,41 +1216,41 @@ function construct_nested_primers(
     sortby in allowed_sort_symbols ||
         throw(ArgumentError("Allowed `sortby` values: $allowed_sort_symbols"))
 
-    PairType = Pair{Primer{DegenOligo},Primer{DegenOligo}}
-    outer_pairs = PairType[]
+    outer_amps = Amplicon[]
 
     if isnothing(outer_pair)
         outer_primers = construct_primers(msa; outer_construct_kwargs...)
         outer_kw = merge(outer_pair_kwargs, (; sortby = sortby))
-        auto_pairs = best_pairs(outer_primers; outer_kw...)
-        n_outer = min(length(auto_pairs), Int(max_outer_pairs))
+        auto_amps = best_pairs(outer_primers; outer_kw...)
+        n_outer = min(length(auto_amps), Int(max_outer_pairs))
         for k in 1:n_outer
-            push!(outer_pairs, convert(PairType, auto_pairs[k]))
+            push!(outer_amps, auto_amps[k])
         end
     else
-        outer_pair isa Pair || throw(ArgumentError("outer_pair must be a Pair of primers"))
-        fwd = outer_pair.first
-        rev = outer_pair.second
+        outer_pair isa Amplicon ||
+            throw(ArgumentError("outer_pair must be an Amplicon"))
+        fwd = outer_pair.forward
+        rev = outer_pair.reverse
         (fwd isa AbstractPrimer && rev isa AbstractPrimer) ||
             throw(ArgumentError("outer_pair must contain two primers"))
-        fwd.is_forward || throw(ArgumentError("outer_pair first primer must be forward"))
-        rev.is_forward && throw(ArgumentError("outer_pair second primer must be reverse"))
+        fwd.is_forward || throw(ArgumentError("outer_pair forward primer must be forward"))
+        rev.is_forward && throw(ArgumentError("outer_pair reverse primer must be reverse"))
         if root(fwd.msa) != root(msa) || root(rev.msa) != root(msa)
             throw(ArgumentError("outer_pair must refer to the same MSA"))
         end
         L = width(msa)
         1 <= first(fwd.pos) <= last(fwd.pos) < first(rev.pos) <= last(rev.pos) <= L ||
-            throw(ArgumentError("outer_pair positions must form a valid flanking pair within 1:$L"))
-        push!(outer_pairs, convert(PairType, outer_pair))
+            throw(ArgumentError("outer_pair positions must form a valid flanking amplicon within 1:$L"))
+        push!(outer_amps, outer_pair)
     end
 
-    isempty(outer_pairs) && return NestedPrimerPair[]
+    isempty(outer_amps) && return NestedAmplicon[]
 
-    results = NestedPrimerPair[]
+    results = NestedAmplicon[]
     min_inner_len = minimum(get(inner_construct_kwargs, :length_range, 17:23))
-    for outer in outer_pairs
-        amp_start = first(outer.first.pos)
-        amp_stop = last(outer.second.pos)
+    for outer in outer_amps
+        amp_start = first(outer.forward.pos)
+        amp_stop = last(outer.reverse.pos)
         search_start = amp_start + inner_margin
         search_end = amp_stop - inner_margin
         if search_start > search_end || search_end - search_start + 1 < min_inner_len
@@ -1142,7 +1271,481 @@ function construct_nested_primers(
         inner_best = best_pairs(inner_primers; inner_pair_kw...)
         isempty(inner_best) && continue
 
-        push!(results, NestedPrimerPair(outer, convert(PairType, inner_best[1])))
+        push!(results, NestedAmplicon(outer, inner_best[1]))
+    end
+    return results
+end
+
+"""
+    DifferentialSite
+
+A design-time differential site: two alternative [`DifferentialPrimer`](@ref)
+reagents occupying the same or strongly overlapping MSA coordinates, with
+matching orientation, that selectively bind the chosen subset and the remaining
+sequences respectively. It is a site object rather than a PCR reaction.
+
+Fields:
+- `subset_primer`, `other_primer`: `DifferentialPrimer` alternatives carrying
+  their underlying primer, target/other indices, binding and cross-binding
+  scores.
+- `discrimination`: minimum of the two target-over-cross binding advantages.
+"""
+struct DifferentialSite{S<:DifferentialPrimer,O<:DifferentialPrimer}
+    subset_primer::S
+    other_primer::O
+    discrimination::Float64
+end
+
+"""
+    DifferentialAmplicon
+
+A differential PCR design containing two alternative reactions:
+- `subset`: [`Amplicon`](@ref) for the chosen subset;
+- `other`: alternative `Amplicon` for the remaining sequences;
+- `forward_site`, `reverse_site`: the underlying [`DifferentialSite`](@ref)s.
+
+Reaction-level binding fields use the bottleneck score `min(forward_binding,
+reverse_binding)` per row and are computed for both alternative amplicons on
+both groups; `discrimination` is the minimum of the site-level and
+reaction-level advantages.
+"""
+struct DifferentialAmplicon{S<:Amplicon,O<:Amplicon,F<:DifferentialSite,R<:DifferentialSite} <: AbstractAmplicon
+    subset::S
+    other::O
+    forward_site::F
+    reverse_site::R
+    subset_binding::Float64
+    subset_cross_binding::Float64
+    other_binding::Float64
+    other_cross_binding::Float64
+    discrimination::Float64
+end
+
+"""
+    NestedDifferentialAmplicon
+
+A two-round nested differential design: an outer [`DifferentialAmplicon`](@ref)
+and an inner differential design lying inside its amplicon.
+"""
+struct NestedDifferentialAmplicon{O<:DifferentialAmplicon,I<:DifferentialAmplicon} <: AbstractNestedAmplicon
+    outer::O
+    inner::I
+end
+
+const _DIFF_BASE_MASK = let
+    masks = Dict{Char, UInt8}()
+    for (code, bases) in IUPAC_B2V
+        mask = UInt8(0)
+        for (idx, base) in enumerate(NON_DEGEN_BASES)
+            base in bases && (mask |= UInt8(1) << (idx - 1))
+        end
+        masks[code] = mask
+    end
+    masks
+end
+
+@inline _diff_base_mask(c::Char) = get(_DIFF_BASE_MASK, c, UInt8(0))
+@inline _diff_complement_char(c::Char) = Char(DNA_COMP_TABLE_DEG[UInt8(c) + 0x01])
+
+function _differential_subset_indices(msa::AbstractMSA, subset)
+    n = nseqs(msa)
+    indices = if subset isa AbstractVector{Bool}
+        length(subset) == n ||
+            throw(ArgumentError("subset mask length must equal nseqs(msa)=$n"))
+        [i for i in 1:n if subset[i]]
+    elseif subset isa AbstractVector{<:Integer}
+        idx = Int[Int(i) for i in subset]
+        all(i -> 1 <= i <= n, idx) ||
+            throw(ArgumentError("subset indices must be in 1:$n"))
+        length(unique(idx)) == length(idx) ||
+            throw(ArgumentError("subset indices must be unique"))
+        sort(idx)
+    else
+        throw(ArgumentError("subset must be a vector of sequence indices or a Bool mask"))
+    end
+    isempty(indices) && throw(ArgumentError("subset must be non-empty"))
+    length(indices) < n || throw(ArgumentError("subset must not contain all sequences"))
+    return indices, setdiff(1:n, indices)
+end
+
+function _differential_group_msa(msa::AbstractMSA, indices::Vector{Int})
+    seqs = [getsequence(msa, i) for i in indices]
+    return MSA(seqs; bootstrap = bval(msa), seed = root(msa).seed)
+end
+
+function _rebase_primer(msa::AbstractMSA, p::Primer{T}) where {T<:Union{Oligo,DegenOligo}}
+    return Primer{T}(
+        msa,
+        p.pos,
+        p.is_forward,
+        p.consensus,
+        p.tail_length,
+        p.tm,
+        p.dg,
+        p.gc,
+        p.slack,
+        p.adapter,
+    )
+end
+
+@inline function _diff_match_prob(c1::Char, c2::Char)::Float64
+    p1 = _iupac_probs(c1)
+    p2 = _iupac_probs(c2)
+    return p1[1] * p2[1] + p1[2] * p2[2] + p1[3] * p2[3] + p1[4] * p2[4]
+end
+
+function _diff_row_binding(primer::AbstractPrimer, row::AbstractString)::Float64
+    pseq = String(primer.consensus)
+    n = length(pseq)
+    n == length(primer.pos) ||
+        throw(ArgumentError("Primer consensus length must match its MSA interval"))
+    total = 0.0
+    forward = primer.is_forward
+    start = first(primer.pos)
+    stop = last(primer.pos)
+    @inbounds for j in 1:n
+        col = forward ? start + j - 1 : stop - j + 1
+        rc = row[col]
+        rc == '-' && continue
+        target = forward ? rc : _diff_complement_char(rc)
+        total += _diff_match_prob(pseq[j], target)
+    end
+    return total / n
+end
+
+function _diff_group_binding(
+    primer::AbstractPrimer,
+    rows::Vector{String},
+    indices::Vector{Int},
+)::Float64
+    isempty(indices) && return 0.0
+    total = 0.0
+    @inbounds for i in indices
+        total += _diff_row_binding(primer, rows[i])
+    end
+    return total / length(indices)
+end
+
+function _diff_pair_group_binding(
+    amplicon::Amplicon,
+    rows::Vector{String},
+    indices::Vector{Int},
+)::Float64
+    isempty(indices) && return 0.0
+    total = 0.0
+    @inbounds for i in indices
+        row = rows[i]
+        f_bind = _diff_row_binding(amplicon.forward, row)
+        r_bind = _diff_row_binding(amplicon.reverse, row)
+        total += min(f_bind, r_bind)
+    end
+    return total / length(indices)
+end
+
+function _diff_exclusive_positions(pS::AbstractPrimer, pO::AbstractPrimer)::Int
+    pseqS = String(pS.consensus)
+    pseqO = String(pO.consensus)
+    ov_start = max(first(pS.pos), first(pO.pos))
+    ov_end = min(last(pS.pos), last(pO.pos))
+    ov_end < ov_start && return 0
+    count = 0
+    @inbounds for col in ov_start:ov_end
+        cS = pS.is_forward ?
+             _diff_base_mask(pseqS[col - first(pS.pos) + 1]) :
+             _diff_base_mask(_diff_complement_char(pseqS[last(pS.pos) - col + 1]))
+        cO = pO.is_forward ?
+             _diff_base_mask(pseqO[col - first(pO.pos) + 1]) :
+             _diff_base_mask(_diff_complement_char(pseqO[last(pO.pos) - col + 1]))
+        iszero(cS & cO) && (count += 1)
+    end
+    return count
+end
+
+"""
+    construct_differential_primers(msa::AbstractMSA, subset; kwargs...) -> Vector{DifferentialSite}
+
+Find pairs of alternative primers at the same or strongly overlapping MSA
+coordinates that preferentially bind the selected `subset` versus the remaining
+sequences.
+
+`subset` is a vector of 1-based sequence indices or a `Bool` mask; it must be
+non-empty and must not cover all sequences.
+
+Differential-specific keyword arguments:
+- `min_overlap::Real=0.8`: minimum overlap fraction relative to the longer primer.
+- `max_length_diff::Integer=3`: maximum allowed primer length difference.
+- `max_tm_diff::Real=4.0`, `max_dg_diff::Real=2.0`, `max_gc_diff::Real=0.1`: maximum
+  thermodynamic/GC differences between the two alternative primers.
+- `min_binding::Real=0.75`: minimum mean target binding identity for each primer.
+- `min_discrimination::Real=0.05`: minimum target-minus-cross binding advantage
+  required in both directions.
+- `min_exclusive_positions::Integer=1`: minimum number of overlapping columns where
+  the allowed IUPAC base sets of the two primers are disjoint.
+- `sortby::Symbol=:discrimination`: `:discrimination`, `:tm_diff`, `:startpos`, or
+  `:length`.
+- `subset_construct_kwargs`, `other_construct_kwargs`: `NamedTuple` overrides for
+  `construct_primers` when building subset/other candidates; shared `construct_primers`
+  keywords may be passed directly as keyword arguments.
+
+See also [`DifferentialSite`](@ref), [`construct_differential_amplicons`](@ref),
+[`construct_nested_differential_primers`](@ref).
+"""
+function construct_differential_primers(
+    msa::AbstractMSA,
+    subset;
+    min_overlap::Real = 0.8,
+    max_length_diff::Integer = 3,
+    max_tm_diff::Real = 4.0,
+    max_dg_diff::Real = 2.0,
+    max_gc_diff::Real = 0.1,
+    min_binding::Real = 0.75,
+    min_discrimination::Real = 0.05,
+    min_exclusive_positions::Integer = 1,
+    sortby::Symbol = :discrimination,
+    subset_construct_kwargs::NamedTuple = (;),
+    other_construct_kwargs::NamedTuple = (;),
+    kwargs...
+)
+    0 < min_overlap <= 1 || throw(ArgumentError("min_overlap must be in (0, 1]"))
+    max_length_diff >= 0 || throw(ArgumentError("max_length_diff must be non-negative"))
+    isfinite(max_tm_diff) && max_tm_diff >= 0 ||
+        throw(ArgumentError("max_tm_diff must be finite and non-negative"))
+    isfinite(max_dg_diff) && max_dg_diff >= 0 ||
+        throw(ArgumentError("max_dg_diff must be finite and non-negative"))
+    isfinite(max_gc_diff) && max_gc_diff >= 0 ||
+        throw(ArgumentError("max_gc_diff must be finite and non-negative"))
+    0 <= min_binding <= 1 || throw(ArgumentError("min_binding must be in [0,1]"))
+    isfinite(min_discrimination) && min_discrimination >= 0 ||
+        throw(ArgumentError("min_discrimination must be finite and non-negative"))
+    min_exclusive_positions >= 1 ||
+        throw(ArgumentError("min_exclusive_positions must be at least 1"))
+    allowed_sort_symbols = (:discrimination, :tm_diff, :startpos, :length)
+    sortby in allowed_sort_symbols ||
+        throw(ArgumentError("Allowed `sortby` values: $allowed_sort_symbols"))
+
+    subset_indices, other_indices = _differential_subset_indices(msa, subset)
+    shared_kw = (; kwargs...)
+    msa_subset = _differential_group_msa(msa, subset_indices)
+    msa_other = _differential_group_msa(msa, other_indices)
+    sub_kw = merge(shared_kw, subset_construct_kwargs)
+    oth_kw = merge(shared_kw, other_construct_kwargs)
+    primers_subset = construct_primers(msa_subset; sub_kw...)
+    primers_other = construct_primers(msa_other; oth_kw...)
+    (isempty(primers_subset) || isempty(primers_other)) &&
+        return DifferentialSite[]
+
+    subset_candidates = [_rebase_primer(msa, p) for p in primers_subset]
+    other_candidates = [_rebase_primer(msa, p) for p in primers_other]
+    rows = String[String(getsequence(msa, i)) for i in 1:nseqs(msa)]
+    results = DifferentialSite[]
+
+    for pS in subset_candidates, pO in other_candidates
+        pS.is_forward == pO.is_forward || continue
+        lenS = length(pS.pos)
+        lenO = length(pO.pos)
+        abs(lenS - lenO) <= max_length_diff || continue
+        ov_start = max(first(pS.pos), first(pO.pos))
+        ov_end = min(last(pS.pos), last(pO.pos))
+        ov_len = ov_end >= ov_start ? ov_end - ov_start + 1 : 0
+        ov_len / max(lenS, lenO) >= min_overlap || continue
+        abs(pS.tm.mean - pO.tm.mean) <= max_tm_diff || continue
+        abs(pS.dg - pO.dg) <= max_dg_diff || continue
+        abs(pS.gc - pO.gc) <= max_gc_diff || continue
+        _diff_exclusive_positions(pS, pO) >= min_exclusive_positions || continue
+
+        s_bind = _diff_group_binding(pS, rows, subset_indices)
+        s_cross = _diff_group_binding(pS, rows, other_indices)
+        o_bind = _diff_group_binding(pO, rows, other_indices)
+        o_cross = _diff_group_binding(pO, rows, subset_indices)
+        (s_bind >= min_binding && o_bind >= min_binding) || continue
+        s_adv = s_bind - s_cross
+        o_adv = o_bind - o_cross
+        (s_adv >= min_discrimination && o_adv >= min_discrimination) || continue
+
+        dS = DifferentialPrimer(
+            pS, subset_indices, other_indices, s_bind, s_cross, s_adv,
+        )
+        dO = DifferentialPrimer(
+            pO, other_indices, subset_indices, o_bind, o_cross, o_adv,
+        )
+        push!(results, DifferentialSite(dS, dO, min(s_adv, o_adv)))
+    end
+
+    if sortby === :discrimination
+        sort!(results; by = d -> d.discrimination, rev = true)
+    elseif sortby === :tm_diff
+        sort!(results; by = d -> abs(d.subset_primer.tm.mean - d.other_primer.tm.mean))
+    elseif sortby === :startpos
+        sort!(results; by = d -> first(d.subset_primer.pos))
+    elseif sortby === :length
+        sort!(results; by = d -> length(d.subset_primer.pos))
+    end
+    return results
+end
+
+"""
+    construct_differential_amplicons(sites::AbstractVector{<:DifferentialSite}; kwargs...)
+    construct_differential_amplicons(msa::AbstractMSA, subset; site_kwargs=(;), kwargs...)
+
+Assemble forward and reverse differential sites into complete differential
+amplicons, preserving both subset and other alternative reactions at matching
+amplicon geometry.
+
+Keyword arguments: `amplicon_len::AbstractRange{<:Integer}=0:9999`,
+`max_tm_diff::Real=4.0`, `min_binding::Real=0.75`, `min_discrimination::Real=0.05`,
+`sortby::Symbol=:discrimination` (`:discrimination`, `:tm_diff`, `:amplicon`,
+`:startpos`). For the `MSA`+`subset` convenience form, `site_kwargs` is forwarded to
+[`construct_differential_primers`](@ref).
+"""
+function construct_differential_amplicons(
+    sites::AbstractVector{<:DifferentialSite};
+    amplicon_len::AbstractRange{<:Integer} = 0:9999,
+    max_tm_diff::Real = 4.0,
+    min_binding::Real = 0.75,
+    min_discrimination::Real = 0.05,
+    sortby::Symbol = :discrimination,
+)
+    allowed_sort_symbols = (:discrimination, :tm_diff, :amplicon, :startpos)
+    sortby in allowed_sort_symbols ||
+        throw(ArgumentError("Allowed `sortby` values: $allowed_sort_symbols"))
+    isfinite(max_tm_diff) && max_tm_diff >= 0 ||
+        throw(ArgumentError("max_tm_diff must be finite and non-negative"))
+    0 <= min_binding <= 1 || throw(ArgumentError("min_binding must be in [0,1]"))
+    isfinite(min_discrimination) && min_discrimination >= 0 ||
+        throw(ArgumentError("min_discrimination must be finite and non-negative"))
+    first(amplicon_len) >= 0 && first(amplicon_len) <= last(amplicon_len) ||
+        throw(ArgumentError("amplicon_len must be a non-negative ordered range"))
+    all(d -> d.subset_primer.is_forward == d.other_primer.is_forward, sites) ||
+        throw(ArgumentError("Differential site primers must share orientation"))
+
+    forwards = [d for d in sites if d.subset_primer.is_forward]
+    reverses = [d for d in sites if !d.subset_primer.is_forward]
+    (isempty(forwards) || isempty(reverses)) && return DifferentialAmplicon[]
+
+    first_site = first(sites)
+    subset_indices = first_site.subset_primer.target_indices
+    other_indices = first_site.subset_primer.other_indices
+    all(
+        s -> s.subset_primer.target_indices == subset_indices &&
+             s.subset_primer.other_indices == other_indices,
+        sites,
+    ) || throw(ArgumentError("All differential sites must use the same subset indices"))
+    msa = root(first_site.subset_primer.msa)
+    all(s -> root(s.subset_primer.msa) == msa && root(s.other_primer.msa) == msa, sites) ||
+        throw(ArgumentError("All differential sites must refer to the same MSA"))
+    rows = String[String(getsequence(msa, i)) for i in 1:nseqs(msa)]
+
+    pairs = DifferentialAmplicon[]
+    for f in forwards, r in reverses
+        fs, fo = f.subset_primer, f.other_primer
+        rs, ro = r.subset_primer, r.other_primer
+        last(fs.pos) < first(rs.pos) && last(fo.pos) < first(ro.pos) || continue
+        amp_s = last(rs.pos) - first(fs.pos) + 1
+        amp_o = last(ro.pos) - first(fo.pos) + 1
+        (amp_s in amplicon_len && amp_o in amplicon_len) || continue
+        abs(fs.tm.mean - rs.tm.mean) <= max_tm_diff || continue
+        abs(fo.tm.mean - ro.tm.mean) <= max_tm_diff || continue
+
+        subset_amp = Amplicon(fs, rs)
+        other_amp = Amplicon(fo, ro)
+        s_pair_bind = _diff_pair_group_binding(subset_amp, rows, subset_indices)
+        s_pair_cross = _diff_pair_group_binding(subset_amp, rows, other_indices)
+        o_pair_bind = _diff_pair_group_binding(other_amp, rows, other_indices)
+        o_pair_cross = _diff_pair_group_binding(other_amp, rows, subset_indices)
+        (s_pair_bind >= min_binding && o_pair_bind >= min_binding) || continue
+        s_pair_adv = s_pair_bind - s_pair_cross
+        o_pair_adv = o_pair_bind - o_pair_cross
+        (s_pair_adv >= min_discrimination && o_pair_adv >= min_discrimination) || continue
+
+        push!(pairs, DifferentialAmplicon(
+            subset_amp,
+            other_amp,
+            f,
+            r,
+            s_pair_bind,
+            s_pair_cross,
+            o_pair_bind,
+            o_pair_cross,
+            min(f.discrimination, r.discrimination, s_pair_adv, o_pair_adv),
+        ))
+    end
+
+    if sortby === :discrimination
+        sort!(pairs; by = d -> d.discrimination, rev = true)
+    elseif sortby === :tm_diff
+        sort!(pairs; by = d -> abs(d.subset.forward.tm.mean - d.subset.reverse.tm.mean) +
+                                abs(d.other.forward.tm.mean - d.other.reverse.tm.mean))
+    elseif sortby === :amplicon
+        sort!(pairs; by = d -> last(d.subset.reverse.pos) - first(d.subset.forward.pos) + 1)
+    elseif sortby === :startpos
+        sort!(pairs; by = d -> first(d.subset.forward.pos))
+    end
+    return pairs
+end
+
+function construct_differential_amplicons(
+    msa::AbstractMSA,
+    subset;
+    site_kwargs::NamedTuple = (;),
+    kwargs...
+)
+    sites = construct_differential_primers(msa, subset; site_kwargs...)
+    return construct_differential_amplicons(sites; kwargs...)
+end
+
+"""
+    construct_nested_differential_primers(msa::AbstractMSA, subset; kwargs...)
+
+Build two-round nested differential designs by selecting outer differential pairs
+and matching inner differential pairs that lie inside the outer amplicon with
+`inner_margin` bases separating them from the outer primer ends.
+
+Keyword arguments: `inner_margin::Integer=3`, `max_outer_pairs::Integer=5`,
+`sortby::Symbol=:discrimination`, `site_kwargs::NamedTuple=(;)`,
+`outer_pair_kwargs::NamedTuple=(;)`, `inner_pair_kwargs::NamedTuple=(;)`.
+"""
+function construct_nested_differential_primers(
+    msa::AbstractMSA,
+    subset;
+    inner_margin::Integer = 3,
+    max_outer_pairs::Integer = 5,
+    sortby::Symbol = :discrimination,
+    site_kwargs::NamedTuple = (;),
+    outer_pair_kwargs::NamedTuple = (;),
+    inner_pair_kwargs::NamedTuple = (;),
+)
+    inner_margin >= 0 || throw(ArgumentError("inner_margin must be non-negative"))
+    max_outer_pairs >= 1 || throw(ArgumentError("max_outer_pairs must be at least 1"))
+
+    sites = construct_differential_primers(msa, subset; site_kwargs...)
+    isempty(sites) && return NestedDifferentialAmplicon[]
+    outer_kw = merge(outer_pair_kwargs, (; sortby = sortby))
+    inner_kw = merge(inner_pair_kwargs, (; sortby = sortby))
+    outer_amplicons = construct_differential_amplicons(sites; outer_kw...)
+    inner_amplicons = construct_differential_amplicons(sites; inner_kw...)
+    (isempty(outer_amplicons) || isempty(inner_amplicons)) &&
+        return NestedDifferentialAmplicon[]
+
+    results = NestedDifferentialAmplicon[]
+    for outer in outer_amplicons[1:min(length(outer_amplicons), Int(max_outer_pairs))]
+        left = max(last(outer.subset.forward.pos), last(outer.other.forward.pos)) +
+               inner_margin + 1
+        right = min(first(outer.subset.reverse.pos), first(outer.other.reverse.pos)) -
+                inner_margin - 1
+        left <= right || continue
+        inner = nothing
+        for candidate in inner_amplicons
+            ok = first(candidate.subset.forward.pos) >= left &&
+                 last(candidate.subset.reverse.pos) <= right &&
+                 first(candidate.other.forward.pos) >= left &&
+                 last(candidate.other.reverse.pos) <= right
+            if ok
+                inner = candidate
+                break
+            end
+        end
+        isnothing(inner) && continue
+        push!(results, NestedDifferentialAmplicon(outer, inner))
     end
     return results
 end
@@ -1163,20 +1766,6 @@ function Base.convert(::Type{Primer{T1}}, p::Primer{T2})::Primer{T1} where {T1<:
     )
 end
 
-function Base.convert(
-    ::Type{Pair{Primer{T3},Primer{T3}}},
-    p::Pair{Primer{T1},Primer{T2}},
-)::Pair{Primer{T3},Primer{T3}} where {T1<:Union{Oligo,DegenOligo},T2<:Union{Oligo,DegenOligo},T3<:Union{Oligo,DegenOligo}}
-    T1 === T3 && T2 === T3 && return p
-    return Pair(convert(Primer{T3}, p.first), convert(Primer{T3}, p.second))
-end
-
-function Base.convert(
-    ::Type{Pair{T1,T2}},
-    p::Pair{<:AbstractPrimer,<:AbstractPrimer},
-)::Pair{T1,T2} where {T1<:AbstractPrimer,T2<:AbstractPrimer}
-    return convert(T1, p.first) => convert(T2, p.second)
-end
 
 include("show_primers.jl")
 include("export_primers.jl")

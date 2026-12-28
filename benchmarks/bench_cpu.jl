@@ -90,7 +90,7 @@ pp86 = best_pairs(p86)
 bench("construct_primers msa86 default-relaxed", () -> construct_primers(msa86; offtarget_reject_threshold = 0.9), n=2)
 bench("construct_primers planted relaxed", () -> construct_primers(msa_planted; relaxed...), n=2)
 bench("best_pairs msa86", () -> best_pairs(p86), n=5)
-bench("miniblast msa86", () -> miniblast(msa86, "GATCTGTAATGAGCGGCAGAC"), n=5)
+bench("pseudoblast msa86", () -> pseudoblast(msa86, "GATCTGTAATGAGCGGCAGAC"), n=5)
 bench("_has_nonspecific_match", () -> DePPA.Primers._has_nonspecific_match("GATCTGTAATGAGCGGCAGAC", msa86, 1:20; min_identity=0.75), n=5)
 bench("consensus_degen msa86", () -> consensus_degen(msa86, 1:86; slack=0.02), n=5)
 bench("nucleotide_diversity 80x120", () -> begin

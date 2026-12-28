@@ -26,9 +26,12 @@ end
     @test OligoView <: AbstractOligo
     @test OligoView{Union{Oligo, DegenOligo, GappedOligo}} <: AbstractOligo
     @test_throws TypeError OligoView{Int}
+    @test_throws TypeError OligoView{OligoView{Oligo}}
 
-    @test NonDegenIterator{Union{Oligo, DegenOligo, GappedOligo}} <: NonDegenIterator
+    @test NonDegenIterator{Union{Oligo, DegenOligo}} <: NonDegenIterator
+    @test fieldtype(NonDegenIterator{Oligo}, :n_variants) === BigInt
     @test_throws TypeError NonDegenIterator{Int}
+    @test_throws TypeError NonDegenIterator{GappedOligo}
 end
 
 @testset "IUPAC Tables" begin
@@ -238,6 +241,10 @@ end
     @test length(nondeg_iter) == 4
     @test Set(String.(nondeg_iter)) == Set(["ACA", "ACC", "ACG", "ACT"])
     @test all(description(o) == "Non-degen sample from: test" for o in nondeg_iter)
+
+    # Empty description must be consistent for the first and later iterator elements
+    empty_desc_iter = collect(nondegens(DegenOligo("ACN")))
+    @test all(description(o) == "Non-degen sample" for o in empty_desc_iter)
 
     gapped_nogaps_deg = GappedOligo("AANC", "test")
     nondeg_iter = collect(nondegens(gapped_nogaps_deg))

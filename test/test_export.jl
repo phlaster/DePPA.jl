@@ -54,7 +54,7 @@ using DePPA.Primers
         0.0,
     )
 
-    pair1 = p1 => p2
+    pair1 = Amplicon(p1, p2)
 
     # --- IO Export Tests ---
     @testset "IO Export" begin
@@ -172,11 +172,11 @@ end
     @test export_evrogen(io, Primer{DegenOligo}[]) |> isnothing
     @test String(take!(io)) == ""
     io = IOBuffer()
-    @test export_evrogen(io, Pair{Primer{DegenOligo},Primer{DegenOligo}}[]) |> isnothing
+    @test export_evrogen(io, Amplicon[]) |> isnothing
     @test String(take!(io)) == ""
 
     io = IOBuffer()
-    export_evrogen(io, p_oligo => p_rev; scale = 1)
+    export_evrogen(io, Amplicon(p_oligo, p_rev); scale = 1)
     @test String(take!(io)) == "OligoP_F_1; ACGT; 1\nRev_R_8; TGCA; 1\n"
 
     p_bad = Primer{Oligo}(msa, 1:4, true, Oligo("ACGT", "A\nB\rC;D"), 3, tm, -5.0, 0.5, 0.0)
@@ -212,7 +212,7 @@ end
     @test String(take!(io)) ==
           "Dup_F_1; ACGT; 0.04\nDup_F_1_2; ACGA; 0.04\nDup_F_1_3; ACGG; 0.04\n"
 
-    pair_dup = col_p1 => p_rev
+    pair_dup = Amplicon(col_p1, p_rev)
     io = IOBuffer()
     export_evrogen(io, [pair_dup, pair_dup])
     @test String(take!(io)) ==

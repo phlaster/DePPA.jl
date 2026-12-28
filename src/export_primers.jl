@@ -2,9 +2,9 @@
 
 """
     export_evrogen(io::IO, primers; scale=0.04)
-    export_evrogen(io::IO, pairs; scale=0.04)
+    export_evrogen(io::IO, amplicons; scale=0.04)
     export_evrogen(filename::AbstractString, primers; scale=0.04)
-    export_evrogen(filename::AbstractString, pairs; scale=0.04)
+    export_evrogen(filename::AbstractString, amplicons; scale=0.04)
 
 Export primers to a text stream or file formatted for the Evrogen DNA synthesis order form (Form I).
 
@@ -15,7 +15,7 @@ IUPAC ambiguity codes are preserved, as required by Evrogen.
 - `io::IO`: An output stream (e.g., `stdout` or a buffer).
 - `filename::AbstractString`: Path to the output text file.
 - `primers`: A single primer or a vector of primers.
-- `pairs`: A single primer pair or a vector of primer pairs (e.g., output from `best_pairs`).
+- `amplicons`: A single `Amplicon` or a vector of amplicons (e.g., output from `best_pairs`).
 - `scale`: Synthesis scale (e.g., `0.04`, `0.2`, `1.0`). Defaults to `0.04`. Must be a
   positive finite `Real` or a non-empty string parseable as a positive finite number.
 
@@ -62,20 +62,20 @@ end
 
 function export_evrogen(
     io::IO,
-    pairs::AbstractVector{<:Pair};
+    amplicons::AbstractVector{<:Amplicon};
     scale::Union{Real, AbstractString} = 0.04,
 )
     scale = _validate_scale(scale)
-    return _write_evrogen!(io, pairs; scale = scale)
+    return _write_evrogen!(io, amplicons; scale = scale)
 end
 
 function export_evrogen(
     io::IO,
-    pair::Pair{<:AbstractPrimer, <:AbstractPrimer};
+    amplicon::Amplicon;
     scale::Union{Real, AbstractString} = 0.04,
 )
     scale = _validate_scale(scale)
-    return _write_evrogen!(io, [pair]; scale = scale)
+    return _write_evrogen!(io, [amplicon]; scale = scale)
 end
 
 function export_evrogen(
@@ -104,24 +104,24 @@ end
 
 function export_evrogen(
     filename::AbstractString,
-    pairs::AbstractVector{<:Pair};
+    amplicons::AbstractVector{<:Amplicon};
     scale::Union{Real, AbstractString} = 0.04,
 )
     scale = _validate_scale(scale)
     open(filename, "w") do io
-        _write_evrogen!(io, pairs; scale = scale)
+        _write_evrogen!(io, amplicons; scale = scale)
     end
     return filename
 end
 
 function export_evrogen(
     filename::AbstractString,
-    pair::Pair{<:AbstractPrimer, <:AbstractPrimer};
+    amplicon::Amplicon;
     scale::Union{Real, AbstractString} = 0.04,
 )
     scale = _validate_scale(scale)
     open(filename, "w") do io
-        _write_evrogen!(io, [pair]; scale = scale)
+        _write_evrogen!(io, [amplicon]; scale = scale)
     end
     return filename
 end
@@ -153,18 +153,18 @@ end
 
 function _write_evrogen!(
     io::IO,
-    pairs::AbstractVector{<:Pair};
+    amplicons::AbstractVector{<:Amplicon};
     scale::Union{Real, AbstractString} = 0.04,
 )
     seen = Set{String}()
     idx = 1
-    for pair in pairs
-        name_f = _unique_evrogen_name(_evrogen_name(pair.first, idx), seen)
-        seq_f = String(pair.first)
+    for amplicon in amplicons
+        name_f = _unique_evrogen_name(_evrogen_name(amplicon.forward, idx), seen)
+        seq_f = String(amplicon.forward)
         println(io, "$name_f; $seq_f; $scale")
 
-        name_r = _unique_evrogen_name(_evrogen_name(pair.second, idx), seen)
-        seq_r = String(pair.second)
+        name_r = _unique_evrogen_name(_evrogen_name(amplicon.reverse, idx), seen)
+        seq_r = String(amplicon.reverse)
         println(io, "$name_r; $seq_r; $scale")
 
         idx += 1

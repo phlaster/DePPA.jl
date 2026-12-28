@@ -130,11 +130,11 @@ end
 
     p_fwd = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0)
     p_rev = Primer{DegenOligo}(msa, 5:8, false, Oligo("TGCA"), 3, tm, -5.0, 0.5, 0.0)
-    pair = p_fwd => p_rev
+    pair = Amplicon(p_fwd, p_rev)
 
     output_pair = sprint((io, x) -> show(io, MIME"text/plain"(), x), pair)
-    @test occursin("PCR primer pair", output_pair)
-    @test occursin("amplicon: 1:8 (8bp)", output_pair)
+    @test occursin("PCR amplicon", output_pair)
+    @test occursin("PCR amplicon for 2 seq. MSA: 1:8 (8bp)", output_pair)
     @test occursin("Forward: ACGT at 1:4", output_pair)
     @test occursin("Reverse: TGCA at 5:8", output_pair)
     @test occursin("Tm: 55.0±0.0 °C", output_pair)
@@ -150,7 +150,7 @@ end
         0.5,
         0.0,
     )
-    pair_overlap = p_fwd => p_rev_overlap
+    pair_overlap = Amplicon(p_fwd, p_rev_overlap)
     output_overlap = sprint((io, x) -> show(io, MIME"text/plain"(), x), pair_overlap)
     @test occursin("OVERLAPPING", output_overlap)
 end
@@ -188,7 +188,7 @@ end
     @test occursin("Primer(\"", out_diff) # Falls back to single-line show
 end
 
-@testset "Show Vector of Primer Pairs" begin
+@testset "Show Vector of Amplicons" begin
     msa = MSA(["ACGTACGTACGTACGT", "ACGTACGTACGTACGT"])
     tm1 = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
     tm2 = (mean = 56.5, conf = (54.0, 58.0), min = 54.0, max = 58.0)
@@ -199,17 +199,17 @@ end
     r2 = Primer{DegenOligo}(msa, 13:16, false, Oligo("ACGT"), 3, tm2, -5.0, 0.5, 0.0)
 
     # 1. Empty vector
-    pair_type = Pair{Primer{DegenOligo}, Primer{DegenOligo}}
+    pair_type = Amplicon
     out_empty = sprint((io, x) -> show(io, MIME"text/plain"(), x), pair_type[])
-    @test out_empty == "Empty primer pair vector"
+    @test out_empty == "Empty amplicon vector"
 
     # 2. Normal pairs
-    pairs = [p1 => r1, p2 => r2]
+    pairs = [Amplicon(p1, r1), Amplicon(p2, r2)]
     io = IOContext(IOBuffer(), :displaysize => (24, 80))
     show(io, MIME"text/plain"(), pairs)
     out = String(take!(io.io))
     
-    @test occursin("2 PCR primer pairs for 2 seq. MSA:", out)
+    @test occursin("2 PCR amplicons for 2 seq. MSA:", out)
     @test occursin("Tm °C", out)
     # p1(1:4) => r1(9:12) -> amplicon 1:12 (12bp)
     @test occursin("12bp", out)
@@ -218,19 +218,19 @@ end
     @test occursin("56.5±0.0", out)
 
     # 3. Truncated pairs (height limit triggers "... N more ...")
-    many_pairs = [p1 => r1 for _ in 1:20]
+    many_pairs = [Amplicon(p1, r1) for _ in 1:20]
     io_small = IOContext(IOBuffer(), :displaysize => (10, 80))
     show(io_small, MIME"text/plain"(), many_pairs)
     out_trunc = String(take!(io_small.io))
     
-    @test occursin("20 PCR primer pairs for 2 seq. MSA:", out_trunc)
+    @test occursin("20 PCR amplicons for 2 seq. MSA:", out_trunc)
     @test occursin("more ...", out_trunc)
 
     # 4. Different MSAs fallback
     msa2 = MSA(["TTTTTTTTTTTTTTTT", "TTTTTTTTTTTTTTTT"])
     p_diff = Primer{DegenOligo}(msa2, 1:4, true, Oligo("TTTT"), 3, tm1, -5.0, 0.5, 0.0)
-    out_diff = sprint((io, x) -> show(io, MIME"text/plain"(), x), [p1 => r1, p_diff => r1])
-    @test occursin("Vector of 2 primer pairs:", out_diff)
+    out_diff = sprint((io, x) -> show(io, MIME"text/plain"(), x), [Amplicon(p1, r1), Amplicon(p_diff, r1)])
+    @test occursin("Vector of 2 amplicons:", out_diff)
 end
 
 @testset "Show Edge Cases & Truncation" begin
@@ -289,16 +289,16 @@ end
     p_fwd = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT", "Fwd"), 3, tm, -5.0, 0.5, 0.0)
 
     # 1. Wrong direction fallback (!fwd.is_forward || rev.is_forward)
-    out_wrong_dir = sprint((io, x) -> show(io, MIME"text/plain"(), x), p_rev => p_fwd)
-    @test !occursin("PCR primer pair", out_wrong_dir)
+    out_wrong_dir = sprint((io, x) -> show(io, MIME"text/plain"(), x), Amplicon(p_rev, p_fwd))
+    @test !occursin("PCR amplicon", out_wrong_dir)
     @test occursin("Primer(\"", out_wrong_dir) # Falls back to default Pair show
 
     # 2. Different MSA fallback (rev.msa !== msa)
     msa2 = MSA(["TTTTTTTT", "TTTTTTTT"])
     p_msa2 = Primer{DegenOligo}(msa2, 1:4, true, Oligo("TTTT", "Fwd2"), 3, tm, -5.0, 0.5, 0.0)
     p_rev_msa1 = Primer{DegenOligo}(msa, 5:8, false, Oligo("ACGT", "Rev1"), 3, tm, -5.0, 0.5, 0.0)
-    out_diff_msa = sprint((io, x) -> show(io, MIME"text/plain"(), x), p_msa2 => p_rev_msa1)
-    @test !occursin("PCR primer pair", out_diff_msa)
+    out_diff_msa = sprint((io, x) -> show(io, MIME"text/plain"(), x), Amplicon(p_msa2, p_rev_msa1))
+    @test !occursin("PCR amplicon", out_diff_msa)
     @test occursin("Primer(\"", out_diff_msa)
 
     # 3. Exception fallback (catch e)
@@ -312,8 +312,8 @@ end
     p_ok_rev = Primer{DegenOligo}(CrashingMSA(), 5:8, false, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0)
     
     # The show method should catch the error and fall back to default Base.show
-    out_catch = sprint((io, x) -> show(io, MIME"text/plain"(), x), p_crash => p_ok_rev)
-    @test !occursin("PCR primer pair", out_catch)
+    out_catch = sprint((io, x) -> show(io, MIME"text/plain"(), x), Amplicon(p_crash, p_ok_rev))
+    @test !occursin("PCR amplicon", out_catch)
     @test occursin("Primer(\"", out_catch) # Falls back to default show
 end
 
@@ -375,10 +375,60 @@ end
     # Nested primer pair show
     p_fwd = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0)
     p_rev = Primer{DegenOligo}(msa, 5:8, false, Oligo("TGCA"), 3, tm, -5.0, 0.5, 0.0)
-    nested = NestedPrimerPair(p_fwd => p_rev, p_fwd => p_rev)
-    @test occursin("NestedPrimerPair", sprint(show, nested))
+    nested = NestedAmplicon(Amplicon(p_fwd, p_rev), Amplicon(p_fwd, p_rev))
+    @test occursin("NestedAmplicon", sprint(show, nested))
     out_nested = sprint((io, x) -> show(io, MIME"text/plain"(), x), nested)
-    @test occursin("Nested PCR primer pair", out_nested)
+    @test occursin("Nested PCR amplicon", out_nested)
     @test occursin("Outer:", out_nested)
     @test occursin("Inner:", out_nested)
+
+@testset "Show Differential Primer Types" begin
+    msa = MSA(["ACGTACGT", "ACGTACGT"])
+    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+    p_fwd = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0)
+    p_rev = Primer{DegenOligo}(msa, 5:8, false, Oligo("TGCA"), 3, tm, -5.0, 0.5, 0.0)
+    p_other_fwd = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGA"), 3, tm, -5.0, 0.5, 0.0)
+    p_other_rev = Primer{DegenOligo}(msa, 5:8, false, Oligo("TGCT"), 3, tm, -5.0, 0.5, 0.0)
+    site_f = DifferentialSite(
+        DifferentialPrimer(p_fwd, [1], [2], 1.0, 0.2, 0.8),
+        DifferentialPrimer(p_other_fwd, [2], [1], 1.0, 0.1, 0.9),
+        0.8,
+    )
+    site_r = DifferentialSite(
+        DifferentialPrimer(p_rev, [1], [2], 1.0, 0.1, 0.7),
+        DifferentialPrimer(p_other_rev, [2], [1], 1.0, 0.2, 0.5),
+        0.7,
+    )
+    @test occursin("DifferentialSite", sprint(show, site_f))
+    out_site = sprint((io, x) -> show(io, MIME"text/plain"(), x), site_f)
+    @test occursin("Differential primer site (forward)", out_site)
+    @test occursin("Subset primer:", out_site)
+    @test occursin("Other primer:", out_site)
+    @test occursin("Discrimination:", out_site)
+
+    pair = DifferentialAmplicon(
+        Amplicon(p_fwd, p_rev),
+        Amplicon(p_other_fwd, p_other_rev),
+        site_f,
+        site_r,
+        1.0,
+        0.1,
+        1.0,
+        0.2,
+        0.6,
+    )
+    @test occursin("DifferentialAmplicon", sprint(show, pair))
+    out_pair = sprint((io, x) -> show(io, MIME"text/plain"(), x), pair)
+    @test occursin("Differential amplicon", out_pair)
+    @test occursin("Subset amplicon:", out_pair)
+    @test occursin("Other amplicon:", out_pair)
+
+    nested = NestedDifferentialAmplicon(pair, pair)
+    @test occursin("NestedDifferentialAmplicon", sprint(show, nested))
+    out_nested = sprint((io, x) -> show(io, MIME"text/plain"(), x), nested)
+    @test occursin("Nested differential amplicon", out_nested)
+    @test occursin("Outer:", out_nested)
+    @test occursin("Inner:", out_nested)
+end
+
 end

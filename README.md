@@ -159,8 +159,8 @@ Primer distribution for 5 seq MSA (L=86): 94 primers
 `best_pairs` matches primers based on chosen amplicon length and $T_m$ compatibility and can sort the pairs (`:tm`, `:tm_diff`, `:startpos`, `:length`).
 
 ```julia
-julia> primer_pairs = best_pairs(primers; amplicon_len=40:50, sortby=:startpos)
-97 PCR primer pairs for 5 seq. MSA:
+julia> amplicons = best_pairs(primers; amplicon_len=40:50, sortby=:startpos)
+97 PCR amplicons for 5 seq. MSA:
      |==============================================================86|   Tm °C
 [ 1]    >-------------46bp--------------<                              56.2±1.9
 [ 2]    >--------------48bp---------------<                            57.4±0.7
@@ -179,18 +179,18 @@ julia> primer_pairs = best_pairs(primers; amplicon_len=40:50, sortby=:startpos)
 
 ### 4. Export!
 
-Before exporting you'd better name the primer pairs, you've just constructed:
+Before exporting you'd better name the amplicons you've just constructed:
 ```julia
-julia> a1 = reannotated(primer_pairs[6], "AMPL_1")
-PCR primer pair for 5 seq. MSA, amplicon: 6:49 (44bp)
+julia> a1 = reannotated(amplicons[6], "AMPL_1")
+PCR amplicon for 5 seq. MSA: 6:49 (44bp)
       >________________44bp_________________<                                     
 |==============================================================================86|
 Forward: GYAAYGAGCGKCAGACYGAC at 6:25 (AMPL_1)
 Reverse: SGCTTCRGCSAGGTCKARTTC at 29:49 (AMPL_1)
 Tm: 55.2±0.9 °C
 
-julia> a2 = reannotated(primer_pairs[92], "AMPL_2")
-PCR primer pair for 5 seq. MSA, amplicon: 30:76 (47bp)
+julia> a2 = reannotated(amplicons[92], "AMPL_2")
+PCR amplicon for 5 seq. MSA: 30:76 (47bp)
                            >__________________47bp___________________<            
 |==============================================================================86|
 Forward: AAYTMGACCTSGCYGAAGCSCTG at 30:52 (AMPL_2)

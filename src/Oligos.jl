@@ -150,11 +150,11 @@ struct GappedOligo <: AbstractGapped
 end
 
 """
-    OligoView{T<:AbstractOligo} <: AbstractOligo
+    OligoView{T<:Union{Oligo,DegenOligo,GappedOligo}} <: AbstractOligo
 
 Represent a lightweight view into an [`AbstractOligo`](@ref) as a contiguous subsequence.
 """
-struct OligoView{T <: AbstractOligo} <: AbstractOligo
+struct OligoView{T <: Union{Oligo, DegenOligo, GappedOligo}} <: AbstractOligo
     parent::T
     range::UnitRange{Int}
 
@@ -166,14 +166,15 @@ struct OligoView{T <: AbstractOligo} <: AbstractOligo
 end
 
 """
-    NonDegenIterator{T<:AbstractOligo}
+    NonDegenIterator{T<:Union{Oligo,DegenOligo}}
 
 Iterate over all unique non-degenerate sequences represented by a degenerate oligomer.
 """
-struct NonDegenIterator{T <: AbstractOligo}
+struct NonDegenIterator{T <: Union{Oligo, DegenOligo}}
     oligo::T
-    n_variants::Integer
-    NonDegenIterator(o::T) where {T <: AbstractOligo} = new{T}(o, n_unique_oligos(o))
+    n_variants::BigInt
+    NonDegenIterator(o::T) where {T <: Union{Oligo, DegenOligo}} =
+        new{T}(o, n_unique_oligos(o))
 end
 
 """
@@ -205,7 +206,8 @@ function Base.iterate(iter::NonDegenIterator)
     end
 
     state = (indices, options, lens, buffer, length(oligo))
-    descr = string("Non-degen sample from: ", description(oligo))
+    d = description(oligo)
+    descr = isempty(d) ? "Non-degen sample" : "Non-degen sample from: $d"
     return Oligo(String(buffer), descr), state
 end
 function Base.iterate(iter::NonDegenIterator, state)

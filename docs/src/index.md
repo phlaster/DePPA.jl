@@ -95,8 +95,8 @@ Primer distribution for 5 seq MSA (L=86): 94 primers
 We pair the generated primers using `best_pairs`, which takes a single vector of mixed forward and reverse primers, matches them based on the desired amplicon length and $T_m$ compatibility, and can sort the results using the `sortby` keyword.
 
 ```julia
-julia> primer_pairs = best_pairs(primers; amplicon_len=40:50, sortby=:startpos)
-97 PCR primer pairs for 5 seq. MSA:
+julia> amplicons = best_pairs(primers; amplicon_len=40:50, sortby=:startpos)
+97 PCR amplicons for 5 seq. MSA:
      |==============================================================86|   Tm °C
 [ 1]    >-------------46bp--------------<                              56.2±1.9
 [ 2]    >--------------48bp---------------<                            57.4±0.7
@@ -115,19 +115,19 @@ julia> primer_pairs = best_pairs(primers; amplicon_len=40:50, sortby=:startpos)
 
 ### Renaming
 
-Before exporting, you can rename the primer pairs using `reannotated`. Let's select two distinct pairs:
+Before exporting, you can rename the amplicons using `reannotated`. Let's select two distinct amplicons:
 
 ```julia
-julia> a1 = reannotated(primer_pairs[6], "AMPL_1")
-PCR primer pair for 5 seq. MSA, amplicon: 6:49 (44bp)
+julia> a1 = reannotated(amplicons[6], "AMPL_1")
+PCR amplicon for 5 seq. MSA: 6:49 (44bp)
       >________________44bp_________________<                                     
 |==============================================================================86|
 Forward: GYAAYGAGCGKCAGACYGAC at 6:25 (AMPL_1)
 Reverse: SGCTTCRGCSAGGTCKARTTC at 29:49 (AMPL_1)
 Tm: 55.2±0.9 °C
 
-julia> a2 = reannotated(primer_pairs[92], "AMPL_2")
-PCR primer pair for 5 seq. MSA, amplicon: 30:76 (47bp)
+julia> a2 = reannotated(amplicons[92], "AMPL_2")
+PCR amplicon for 5 seq. MSA: 30:76 (47bp)
                            >__________________47bp___________________<            
 |==============================================================================86|
 Forward: AAYTMGACCTSGCYGAAGCSCTG at 30:52 (AMPL_2)
@@ -140,7 +140,7 @@ Tm: 56.4±0.6 °C
 You can automatically append 5' adapters (e.g., for multiplexing or sequencing platforms) to your primers using `setAdapters!`. Once set, `construct_primers` will automatically append them, recalculate $\Delta G$ at the primer's mean $T_m$, and discard candidates where the adapter worsens $\Delta G$ by more than `max_dg_drop` (default: 1.0 kcal/mol).
 
 ```julia
-julia> setAdapters!("TACGGGC" => "GAACGAT"); # Set some adapters for the toy example
+julia> setAdapters!("TACGGGC", "GAACGAT"); # Set some adapters for the toy example
 
 julia> adp_primers = construct_primers(alignment)
 Primer distribution for 5 seq MSA (L=86): 53 primers
@@ -160,11 +160,11 @@ Primer distribution for 5 seq MSA (L=86): 53 primers
 julia> setAdapters!(); # to reset or pass `adapter_pair=nothing` kwarg to `construct_primers`
 ```
 
-Now we pair the generated primers with adapters:
+Now we assemble the generated primers into amplicons with adapters:
 
 ```julia
-julia> adp_pairs = best_pairs(adp_primers; amplicon_len=40:50, sortby=:startpos)
-16 PCR primer pairs for 5 seq. MSA:
+julia> adp_amplicons = best_pairs(adp_primers; amplicon_len=40:50, sortby=:startpos)
+16 PCR amplicons for 5 seq. MSA:
      |===================================================================86|   Tm °C
 [ 1]      >--------------44bp--------------<                                55.2±0.9
 [ 2]      >---------------46bp---------------<                              56.4±0.3
@@ -178,8 +178,8 @@ julia> adp_pairs = best_pairs(adp_primers; amplicon_len=40:50, sortby=:startpos)
 [15]                     >---------------48bp----------------<              55.9±2.0
 [16]                     >----------------49bp----------------<             55.6±1.7
 
-julia> a1a = reannotated(adp_pairs[1], "AMPL_1_ADP")
-PCR primer pair for 5 seq. MSA, amplicon: 6:49 (44bp)
+julia> a1a = reannotated(adp_amplicons[1], "AMPL_1_ADP")
+PCR amplicon for 5 seq. MSA: 6:49 (44bp)
       >__________________44bp__________________<                                       
 |===================================================================================86|
 Forward: [TACGGGC]GYAAYGAGCGKCAGACYGAC at 6:25 (AMPL_1_ADP)
@@ -189,23 +189,23 @@ Tm: 55.2±0.9 °C
 
 ### Specificity Check
 
-To manually ensure a primer doesn't bind elsewhere, you can use `miniblast`. It performs a fast, probabilistic sliding-window search for high-probability matches of a query sequence within the target MSA, evaluating both forward and reverse complement orientations. Note that `miniblast` automatically queries the core primer sequence (ignoring the adapter).
+To manually ensure a primer doesn't bind elsewhere, you can use `pseudoblast`. It performs a fast, probabilistic sliding-window search for high-probability matches of a query sequence within the target MSA, evaluating both forward and reverse complement orientations. Note that `pseudoblast` automatically queries the core primer sequence (ignoring the adapter).
 
 ```julia
 julia> # Let's check the binding sites of the first pair's forward primer
-julia> miniblast(alignment, a1a.first, 0.45)
-5-element Vector{MiniBlastHit}:
- MiniBlastHit(6:25, :forward, 0.9)
- MiniBlastHit(62:81, :reverse, 0.5349999999999999)
- MiniBlastHit(18:37, :forward, 0.49000000000000005)
- MiniBlastHit(15:34, :reverse, 0.475)
- MiniBlastHit(10:29, :forward, 0.47000000000000003)
+julia> pseudoblast(alignment, a1a.forward, 0.45)
+5-element Vector{PseudoBlastHit}:
+ PseudoBlastHit(6:25, :forward, 0.9)
+ PseudoBlastHit(62:81, :reverse, 0.5349999999999999)
+ PseudoBlastHit(18:37, :forward, 0.49000000000000005)
+ PseudoBlastHit(15:34, :reverse, 0.475)
+ PseudoBlastHit(10:29, :forward, 0.47000000000000003)
 
 julia> # We can also search for a short conserved motif manually
-julia> miniblast(alignment, "CAT", 0.7)
-11-element Vector{MiniBlastHit}:
- MiniBlastHit(76:78, :forward, 1.0)
- MiniBlastHit(9:11, :reverse, 0.7333333333333334)
+julia> pseudoblast(alignment, "CAT", 0.7)
+11-element Vector{PseudoBlastHit}:
+ PseudoBlastHit(76:78, :forward, 1.0)
+ PseudoBlastHit(9:11, :reverse, 0.7333333333333334)
 ```
 
 ### Exporting

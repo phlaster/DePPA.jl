@@ -40,6 +40,20 @@ function _planted_nested_msa()
     return MSA(seqs), blocks
 end
 
+function _planted_differential_msa()
+    rng = MersenneTwister(42)
+    L = 80
+    base = [rand(rng, collect("ACGT")) for _ in 1:L]
+    subset_seq = String(base)
+    other = copy(base)
+    rot = Dict('A' => 'C', 'C' => 'G', 'G' => 'T', 'T' => 'A')
+    for p in (17, 31, 49, 67)
+        other[p] = rot[other[p]]
+    end
+    other_seq = String(other)
+    return MSA([subset_seq, subset_seq, other_seq, other_seq, other_seq])
+end
+
 @testset "Primers Tests" begin
 
     @testset "Primer Constructor & Extensions" begin
@@ -94,7 +108,7 @@ end
         @test iszero(length(p_empty))
 
         # Adapter-bearing primer views and conversions
-        p_adapter = Primer(msa, 1:8; adapter_pair = Oligo("GGG") => Oligo("CCC"))
+        p_adapter = Primer(msa, 1:8; adapter_pair = PrimerAdapters("GGG", "CCC"))
         @test p_adapter.adapter == Oligo("GGG")
         @test String(p_adapter) == "GGGACGTACGT"
         @test String(p_adapter) == String(p_adapter.adapter) * String(p_adapter.consensus)
@@ -163,7 +177,7 @@ end
         @test String(p1_conv) == String(p1)
         @test convert(Primer{DegenOligo}, p1_conv) isa Primer{DegenOligo}
         @test_throws ErrorException convert(Primer{Oligo}, p2)
-        @test convert(Pair{Primer{Oligo},Primer{Oligo}}, p1 => p1).first isa Primer{Oligo}
+        @test Amplicon(p1, p1).forward isa Primer{Oligo}
     end
 
     @testset "construct_primers" begin
@@ -207,6 +221,8 @@ end
 
         primers_relaxed = construct_primers(msa_1; offtarget_reject_threshold = 0.9)
         @test !isempty(primers_relaxed)
+        @test eltype(primers_relaxed) == Union{Primer{Oligo},Primer{DegenOligo}}
+        @test all(p -> p isa Union{Primer{Oligo},Primer{DegenOligo}}, primers_relaxed)
 
         primers_strict = construct_primers(msa_1; offtarget_reject_threshold = 0.1)
         @test isempty(primers_strict)
@@ -234,8 +250,8 @@ end
         # Valid pair
         pairs = best_pairs([f1, r1])
         @test length(pairs) == 1
-        @test pairs[1].first === f1
-        @test pairs[1].second === r1
+        @test pairs[1].forward === f1
+        @test pairs[1].reverse === r1
 
         # Overlapping primers
         @test isempty(best_pairs([f1, r2]))
@@ -269,18 +285,18 @@ end
         # Sort by Tm diff (explicit and default)
         pairs_sorted = best_pairs([f1, r1, r5]; sortby = :tm_diff)
         @test length(pairs_sorted) == 2
-        @test pairs_sorted[1].second === r1 # diff 0.0
-        @test pairs_sorted[2].second === r5 # diff 1.0
+        @test pairs_sorted[1].reverse === r1 # diff 0.0
+        @test pairs_sorted[2].reverse === r5 # diff 1.0
         pairs_default = best_pairs([f1, r1, r5])
-        @test pairs_default[1].second === r1
-        @test pairs_default[2].second === r5
+        @test pairs_default[1].reverse === r1
+        @test pairs_default[2].reverse === r5
 
         # Sort by mean Tm and invalid sortby
         f_high = Primer{DegenOligo}(msa1, 1:4, true, Oligo("ACGT"), 3, tm3, -5.0, 0.5, 0.0)
         pairs_tm = best_pairs([f_high, r1, f1, r5]; sortby = :tm)
         @test length(pairs_tm) == 3
-        @test all((pairs_tm[i].first.tm.mean + pairs_tm[i].second.tm.mean) <=
-                  (pairs_tm[i+1].first.tm.mean + pairs_tm[i+1].second.tm.mean) for i in 1:2)
+        @test all((pairs_tm[i].forward.tm.mean + pairs_tm[i].reverse.tm.mean) <=
+                  (pairs_tm[i+1].forward.tm.mean + pairs_tm[i+1].reverse.tm.mean) for i in 1:2)
         @test_throws ArgumentError best_pairs([f1, r1]; sortby = :bad)
     end
 
@@ -290,15 +306,15 @@ end
         @test isnothing(getAdapters())
 
         # Set via strings
-        setAdapters!("AAA" => "TTT")
-        @test getAdapters() == (Oligo("AAA", "Custom Fwd Adapter") => Oligo("TTT", "Custom Rev Adapter"))
+        setAdapters!("AAA", "TTT")
+        @test getAdapters() == PrimerAdapters("AAA", "TTT")
 
         # Set via Oligo
-        setAdapters!(Oligo("CCC") => Oligo("GGG"))
-        @test getAdapters() == (Oligo("CCC") => Oligo("GGG"))
+        setAdapters!(PrimerAdapters(Oligo("CCC"), Oligo("GGG")))
+        @test getAdapters() == PrimerAdapters(Oligo("CCC"), Oligo("GGG"))
 
         # Invalid adapter strings are rejected
-        @test_throws ErrorException setAdapters!("XYZ" => "AAA")
+        @test_throws ErrorException setAdapters!("XYZ", "AAA")
 
         # Reset
         setAdapters!()
@@ -306,7 +322,7 @@ end
 
         # Global adapters are picked up by default Primer construction
         msa_v = MSA(["AACCGTTA", "AACCGTTA"])
-        setAdapters!("AAA" => "TTT")
+        setAdapters!("AAA", "TTT")
         p_fwd = Primer(msa_v, 1:8)
         p_rev = Primer(msa_v, 1:8; is_forward = false)
         @test String(p_fwd) == "AAAAACCGTTA"
@@ -322,12 +338,12 @@ end
 
         # 1. Basic constructor with default kwargs
         p1 = Primer(msa, 1:8)
-        @test p1 isa Primer{DegenOligo}
+        @test p1 isa Primer{Oligo}
         @test isnothing(p1.adapter)
         @test String(p1) == "ACGTACGT"
 
         # 2. Constructor with explicit adapter_pair
-        p2 = Primer(msa, 1:8; adapter_pair = Oligo("GGG") => Oligo("CCC"))
+        p2 = Primer(msa, 1:8; adapter_pair = PrimerAdapters("GGG", "CCC"))
         @test p2.adapter == Oligo("GGG")
         @test String(p2) == "GGGACGTACGT" # Check that adapter was added to the 5' end
 
@@ -356,10 +372,10 @@ end
         @test description(p1) == "OldFwd" # Original unchanged
 
         # Reannotation of a pair
-        pair = p1 => p2
+        pair = Amplicon(p1, p2)
         pair_new = reannotated(pair, "PairAnnot")
-        @test description(pair_new.first) == "PairAnnot"
-        @test description(pair_new.second) == "PairAnnot"
+        @test description(pair_new.forward) == "PairAnnot"
+        @test description(pair_new.reverse) == "PairAnnot"
 
         # Oligo-typed primer, empty annotation, and adapter preservation
         p_oligo = Primer{Oligo}(msa, 1:4, true, Oligo("ACGT", "OldOligo"), 3, tm, -5.0, 0.5, 0.0)
@@ -370,7 +386,7 @@ end
         @test reannotated(p_with_adapter, "New").adapter == Oligo("GGG")
     end
 
-    @testset "miniblast" begin
+    @testset "pseudoblast" begin
         # MSA with forward and reverse (reverse-complement) matches
         msa = MSA([
             "ATTGGTTCCCCCCCCCCCCCCAACCAAT",
@@ -378,40 +394,48 @@ end
         ])
 
         # 1. Exact match (should find 2 hits: forward and reverse-complement)
-        hits = miniblast(msa, "ATTGGTT")
+        hits = pseudoblast(msa, "ATTGGTT")
         @test length(hits) == 2
         @test :forward in [h.strand for h in hits]
         @test :reverse in [h.strand for h in hits]
 
         # 2. High threshold (no partial matches)
-        hits_none = miniblast(msa, "ATTGGTT", 0.99)
+        hits_none = pseudoblast(msa, "ATTGGTT", 0.99)
         @test isempty(hits_none)
 
         # 3. Low threshold
-        hits_partial = miniblast(msa, "ATTGGTT", 0.8)
+        hits_partial = pseudoblast(msa, "ATTGGTT", 0.8)
         @test !isempty(hits_partial)
         @test all(h.identity ≈ 0.9285714285714286 for h in hits_partial)
 
         # 4. Query as a Primer object
         p = Primer(msa, 1:8; descr="query")
-        hits_p = miniblast(msa, p)
+        hits_p = pseudoblast(msa, p)
         @test length(hits_p) == 2
 
         # 5. Edge cases
-        @test isempty(miniblast(msa, "")) # Empty query
-        @test isempty(miniblast(msa, "ACGTACGTACGTACGTACGTACGT")) # Too long query
-        @test length(miniblast(msa, "attggtt")) == 2 # Lowercase query normalized
-        @test_throws ArgumentError miniblast(msa, "ATTGGTT", -0.1)
-        @test_throws ArgumentError miniblast(msa, "ATTGGTT", 1.5)
-        @test_throws ErrorException miniblast(msa, "ATT-GTT")
+        @test isempty(pseudoblast(msa, "")) # Empty query
+        @test isempty(pseudoblast(msa, "ACGTACGTACGTACGTACGTACGT")) # Too long query
+        @test length(pseudoblast(msa, "attggtt")) == 2 # Lowercase query normalized
+        @test_throws ArgumentError pseudoblast(msa, "ATTGGTT", -0.1)
+        @test_throws ArgumentError pseudoblast(msa, "ATTGGTT", 1.5)
+        @test_throws ErrorException pseudoblast(msa, "ATT-GTT")
 
         # Degenerate query and gapped low-depth columns
         msa_const = MSA(["ACGT", "ACGT"])
-        hits_deg = miniblast(msa_const, "ACNT", 0.6)
+        hits_deg = pseudoblast(msa_const, "ACNT", 0.6)
         @test !isempty(hits_deg)
         @test all(h.identity >= 0.6 for h in hits_deg)
         msa_gapped = MSA(["AC-T", "AC-T"])
-        @test isempty(miniblast(msa_gapped, "ACGT")) # <=? threshold window has low depth
+        @test isempty(pseudoblast(msa_gapped, "ACGT")) # <=? threshold window has low depth
+
+        # Hit type validation
+        @test PseudoBlastHit(1:3, :forward, 1) isa PseudoBlastHit
+        @test_throws ArgumentError PseudoBlastHit(1:0, :forward, 0.9)
+        @test_throws ArgumentError PseudoBlastHit(1:3, :sideways, 0.9)
+        @test_throws ArgumentError PseudoBlastHit(1:3, :forward, -0.1)
+        @test_throws ArgumentError PseudoBlastHit(1:3, :forward, 1.1)
+        @test_throws ArgumentError PseudoBlastHit(1:3, :forward, NaN)
     end
 
     @testset "Non-specific binding check" begin
@@ -514,7 +538,7 @@ end
             @test isempty(primers_neg) # All primers should be rejected
 
             # 3. if !isnothing(adapter_pair) branch - rejection by max_dg_drop
-            adp = Oligo("GCGCGC", "FwdAdp") => Oligo("GCGCGC", "RevAdp")
+            adp = PrimerAdapters(Oligo("GCGCGC", "FwdAdp"), Oligo("GCGCGC", "RevAdp"))
             
             # max_dg_drop = -100.0 means that the condition (final_dg - dg_val) < 100.0
             # will trigger for any primer (since the ΔG difference is actually units).
@@ -527,7 +551,7 @@ end
             primers_adp = construct_primers(msa_1; adapter_pair=adp, offtarget_reject_threshold=0.9, max_dg_drop=100.0)
             @test !isempty(primers_adp)
             @test all(!isnothing(p.adapter) for p in primers_adp)
-            @test all(p.is_forward ? p.adapter == adp.first : p.adapter == adp.second for p in primers_adp)
+            @test all(p.is_forward ? p.adapter == adp.forward : p.adapter == adp.reverse for p in primers_adp)
         end
     end
 
@@ -546,12 +570,12 @@ end
         @testset "Sorting" begin
             # Sort by :startpos (f1=1, f2=5)
             pairs_startpos = best_pairs(primers_all; sortby=:startpos)
-            @test first(pairs_startpos[1].first.pos) < first(pairs_startpos[end].first.pos)
+            @test first(pairs_startpos[1].forward.pos) < first(pairs_startpos[end].forward.pos)
             
             # Sort by :length (f2->r1 = 12bp, f1->r2 = 20bp)
             pairs_length = best_pairs(primers_all; sortby=:length)
-            len1 = last(pairs_length[1].second.pos) - first(pairs_length[1].first.pos) + 1
-            len_end = last(pairs_length[end].second.pos) - first(pairs_length[end].first.pos) + 1
+            len1 = last(pairs_length[1].reverse.pos) - first(pairs_length[1].forward.pos) + 1
+            len_end = last(pairs_length[end].reverse.pos) - first(pairs_length[end].forward.pos) + 1
             @test len1 < len_end
         end
 
@@ -573,7 +597,7 @@ end
             tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
             flank_f = Primer{DegenOligo}(msa_n, 40:45, true, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
             flank_r = Primer{DegenOligo}(msa_n, 75:80, false, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
-            flank = flank_f => flank_r
+            flank = Amplicon(flank_f, flank_r)
 
             inner = construct_primers(msa_n; relaxed..., nested_pair = (flank, -5))
             @test !isempty(inner)
@@ -585,37 +609,37 @@ end
 
             msa_other = MSA([join(fill('A', 120))])
             other_f = Primer{DegenOligo}(msa_n, 40:45, true, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
-            bad_flank = other_f => Primer{DegenOligo}(msa_other, 75:80, false, Oligo("AAAAAA"), 3, tm, -5.0, 0.5, 0.0)
+            bad_flank = Amplicon(other_f, Primer{DegenOligo}(msa_other, 75:80, false, Oligo("AAAAAA"), 3, tm, -5.0, 0.5, 0.0))
             @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = (bad_flank, 0))
             @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = (flank, -30))
             @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = (flank, -20))
 
             f_late = Primer{DegenOligo}(msa_n, 5:10, true, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
-            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((f_late => flank_r), 10))
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((Amplicon(f_late, flank_r)), 10))
             f_short = Primer{DegenOligo}(msa_n, 15:20, true, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
-            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((f_short => flank_r), 5))
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((Amplicon(f_short, flank_r)), 5))
             r_late = Primer{DegenOligo}(msa_n, 110:115, false, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
-            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((flank_f => r_late), 10))
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((Amplicon(flank_f, r_late)), 10))
             r_short = Primer{DegenOligo}(msa_n, 100:105, false, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
-            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((flank_f => r_short), 10))
+            @test_throws ArgumentError construct_primers(msa_n; relaxed..., nested_pair = ((Amplicon(flank_f, r_short)), 10))
         end
 
         @testset "Nested Pairs (best_pairs)" begin
             # Flanking pair: 3:6 and 15:18
             f_flank = Primer{DegenOligo}(msa_sort, 3:6, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
             r_flank = Primer{DegenOligo}(msa_sort, 15:18, false, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
-            flank_pair = f_flank => r_flank
+            flank_pair = Amplicon(f_flank, r_flank)
 
             # 1. MSA validation for flanking pair
             msa_other = MSA(["TTTTTTTT", "TTTTTTTT"])
             f_other = Primer{DegenOligo}(msa_other, 1:4, true, Oligo("TTTT"), 3, tm1, -5.0, 0.5, 0.0)
             r_other = Primer{DegenOligo}(msa_other, 5:8, false, Oligo("AAAA"), 3, tm1, -5.0, 0.5, 0.0)
-            @test_throws ArgumentError best_pairs(primers_all; nested_pair=(f_other => r_other, 0))
+            @test_throws ArgumentError best_pairs(primers_all; nested_pair=(Amplicon(f_other, r_other), 0))
             
             # 2. Validation: amp_start > amp_stop
             f_oob = Primer{DegenOligo}(msa_sort, 15:18, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
             r_oob = Primer{DegenOligo}(msa_sort, 1:4, false, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
-            @test_throws ArgumentError best_pairs(primers_all; nested_pair=(f_oob => r_oob, 0))
+            @test_throws ArgumentError best_pairs(primers_all; nested_pair=(Amplicon(f_oob, r_oob), 0))
 
             # 3. Validation: offset < 0 out of bounds (nesting region goes negative)
             @test_throws ArgumentError best_pairs(primers_all; nested_pair=(flank_pair, -10))
@@ -627,12 +651,11 @@ end
 
             # Offset 0 validates the flanking pair but does not filter
             @test best_pairs(primers_all; nested_pair=(flank_pair, 0)) == best_pairs(primers_all)
-            @test_throws ArgumentError best_pairs(primers_all; nested_pair=(f_other => r_other, 0))
+            @test_throws ArgumentError best_pairs(primers_all; nested_pair=(Amplicon(f_other, r_other), 0))
 
             # Exact outer boundary: strict inequality on both sides
             msa_b = MSA([repeat("ACGT", 10), repeat("ACGT", 10)])
-            flank_b = Primer{DegenOligo}(msa_b, 10:13, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0) =>
-                      Primer{DegenOligo}(msa_b, 28:31, false, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
+            flank_b = Amplicon(Primer{DegenOligo}(msa_b, 10:13, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0), Primer{DegenOligo}(msa_b, 28:31, false, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0))
             f_boundary = Primer{DegenOligo}(msa_b, 1:5, true, Oligo("ACGTA"), 3, tm1, -5.0, 0.5, 0.0)
             r_good = Primer{DegenOligo}(msa_b, 34:40, false, Oligo("ACGTACG"), 3, tm1, -5.0, 0.5, 0.0)
             @test isempty(best_pairs([f_boundary, r_good]; nested_pair=(flank_b, 5)))
@@ -646,8 +669,8 @@ end
             # r1(13:16) included. r2(17:20) excluded (last=20 > 17).
             inner_pairs = best_pairs(primers_all; nested_pair=(flank_pair, -1))
             @test length(inner_pairs) == 1
-            @test inner_pairs[1].first === f2
-            @test inner_pairs[1].second === r1
+            @test inner_pairs[1].forward === f2
+            @test inner_pairs[1].reverse === r1
 
             # 7. Filtering: offset > 0 (Outer pairs)
             msa_outer = MSA([repeat("ACGT", 10), repeat("ACGT", 10)]) # length 40
@@ -659,23 +682,22 @@ end
             
             f_flank_out = Primer{DegenOligo}(msa_outer, 10:13, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
             r_flank_out = Primer{DegenOligo}(msa_outer, 28:31, false, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
-            flank_pair_out = f_flank_out => r_flank_out
+            flank_pair_out = Amplicon(f_flank_out, r_flank_out)
             
             # bounds: 10-5=5, 28+5=33.
             # f1(1:4) included (last=4 < 5). f2(16:19) excluded (last=19 >= 5).
             # r1(22:25) excluded (first=22 <= 33). r2(37:40) included (first=37 > 33).
             outer_pairs = best_pairs(primers_outer; nested_pair=(flank_pair_out, 5))
             @test length(outer_pairs) == 1
-            @test outer_pairs[1].first === f1_out
-            @test outer_pairs[1].second === r2_out
+            @test outer_pairs[1].forward === f1_out
+            @test outer_pairs[1].reverse === r2_out
         end
     end
 
     @testset "Nested PCR constructor" begin
         msa, blocks = _planted_nested_msa()
         tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
-        outer = Primer{DegenOligo}(msa, blocks.outer_fwd, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0) =>
-                Primer{DegenOligo}(msa, blocks.outer_rev, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0)
+        outer = Amplicon(Primer{DegenOligo}(msa, blocks.outer_fwd, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0), Primer{DegenOligo}(msa, blocks.outer_rev, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0))
         kw = (
             length_range = 20:20,
             gc_range = 35:65,
@@ -698,13 +720,13 @@ end
             inner_pair_kwargs = (; amplicon_len = 20:120),
         )
         @test length(res) == 1
-        @test res[1] isa NestedPrimerPair
-        @test res[1].outer.first.pos == blocks.outer_fwd
-        @test res[1].outer.second.pos == blocks.outer_rev
+        @test res[1] isa NestedAmplicon
+        @test res[1].outer.forward.pos == blocks.outer_fwd
+        @test res[1].outer.reverse.pos == blocks.outer_rev
         inner = res[1].inner
-        @test inner.first.is_forward && !inner.second.is_forward
-        @test first(outer.first.pos) + 8 <= first(inner.first.pos) <= last(inner.first.pos) <
-              first(inner.second.pos) <= last(inner.second.pos) <= last(outer.second.pos) - 8
+        @test inner.forward.is_forward && !inner.reverse.is_forward
+        @test first(outer.forward.pos) + 8 <= first(inner.forward.pos) <= last(inner.forward.pos) <
+              first(inner.reverse.pos) <= last(inner.reverse.pos) <= last(outer.reverse.pos) - 8
 
         # Automatic outer selection
         auto = construct_nested_primers(
@@ -719,16 +741,15 @@ end
         )
         @test 1 <= length(auto) <= 2
         for x in auto
-            @test x isa NestedPrimerPair
-            @test x.outer.first.is_forward && !x.outer.second.is_forward
-            @test x.inner.first.is_forward && !x.inner.second.is_forward
-            @test first(x.outer.first.pos) + 8 <= first(x.inner.first.pos) <= last(x.inner.first.pos) <
-                  first(x.inner.second.pos) <= last(x.inner.second.pos) <= last(x.outer.second.pos) - 8
+            @test x isa NestedAmplicon
+            @test x.outer.forward.is_forward && !x.outer.reverse.is_forward
+            @test x.inner.forward.is_forward && !x.inner.reverse.is_forward
+            @test first(x.outer.forward.pos) + 8 <= first(x.inner.forward.pos) <= last(x.inner.forward.pos) <
+                  first(x.inner.reverse.pos) <= last(x.inner.reverse.pos) <= last(x.outer.reverse.pos) - 8
         end
 
         # No room for an inner primer under the margin => empty result
-        narrow_outer = Primer{DegenOligo}(msa, blocks.outer_fwd, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0) =>
-                       Primer{DegenOligo}(msa, 35:54, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0)
+        narrow_outer = Amplicon(Primer{DegenOligo}(msa, blocks.outer_fwd, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0), Primer{DegenOligo}(msa, 35:54, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0))
         @test isempty(construct_nested_primers(
             msa;
             outer_pair = narrow_outer,
@@ -749,13 +770,147 @@ end
         @test_throws ArgumentError construct_nested_primers(msa; outer_pair = outer, inner_margin = -1)
         @test_throws ArgumentError construct_nested_primers(msa; outer_pair = outer, max_outer_pairs = 0)
         @test_throws ArgumentError construct_nested_primers(msa; outer_pair = outer, sortby = :bad)
-        @test_throws ArgumentError construct_nested_primers(msa; outer_pair = outer.second => outer.first)
+        @test_throws ArgumentError construct_nested_primers(msa; outer_pair = Amplicon(outer.reverse, outer.forward))
         msa2 = MSA([repeat("ACGT", 40), repeat("ACGT", 40)])
-        other_outer = Primer{DegenOligo}(msa2, 1:20, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0) =>
-                      Primer{DegenOligo}(msa2, 100:119, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0)
+        other_outer = Amplicon(Primer{DegenOligo}(msa2, 1:20, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0), Primer{DegenOligo}(msa2, 100:119, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0))
         @test_throws ArgumentError construct_nested_primers(msa; outer_pair = other_outer)
-        overlap_outer = Primer{DegenOligo}(msa, 12:31, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0) =>
-                        Primer{DegenOligo}(msa, 20:39, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0)
+        overlap_outer = Amplicon(Primer{DegenOligo}(msa, 12:31, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0), Primer{DegenOligo}(msa, 20:39, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0))
         @test_throws ArgumentError construct_nested_primers(msa; outer_pair = overlap_outer)
+    end
+
+    @testset "Differential Primers" begin
+        msa = _planted_differential_msa()
+        kw = (
+            length_range = 12:12,
+            gc_range = 0:100,
+            tm_range = 0:100,
+            min_delta_g = -Inf,
+            min_msadepth = 0.0,
+            max_oligo_variants = 100,
+            offtarget_reject_threshold = 1.0,
+            tail_length = 3,
+            head_degen_pos = 20,
+            tail_degen_pos = 20,
+        )
+
+        # Unified pair/design hierarchy
+        @test AbstractNestedAmplicon <: AbstractAmplicon
+        @test !(DifferentialSite <: AbstractAmplicon)
+        @test DifferentialPrimer <: AbstractPrimer
+        @test DifferentialAmplicon <: AbstractAmplicon
+        @test NestedAmplicon <: AbstractNestedAmplicon
+        @test NestedDifferentialAmplicon <: AbstractNestedAmplicon
+
+        # Validation of subset and differential parameters
+        @test_throws ArgumentError construct_differential_primers(msa, Int[]; kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, [0]; kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, [6]; kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, [1, 1]; kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, 1:5; kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, [true, true, false, false]; kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, ["a"]; kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, [1, 2]; min_overlap = 0.0, kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, [1, 2]; max_tm_diff = -1.0, kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, [1, 2]; min_discrimination = -1.0, kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, [1, 2]; min_exclusive_positions = 0, kw...)
+        @test_throws ArgumentError construct_differential_primers(msa, [1, 2]; sortby = :bad, kw...)
+
+        sites = construct_differential_primers(msa, [1, 2]; kw...)
+        @test !isempty(sites)
+        @test all(s -> s isa DifferentialSite, sites)
+        @test issorted(sites; by = d -> d.discrimination, rev = true)
+        @test any(d -> d.subset_primer.is_forward, sites)
+        @test any(d -> !d.subset_primer.is_forward, sites)
+        for s in sites
+            sp, op = s.subset_primer, s.other_primer
+            @test sp.is_forward == op.is_forward
+            len_sp = length(sp.pos)
+            len_op = length(op.pos)
+            @test abs(len_sp - len_op) <= 3
+            ov = length(intersect(sp.pos, op.pos))
+            @test ov / max(len_sp, len_op) >= 0.8 - 1e-12
+            @test abs(sp.tm.mean - op.tm.mean) <= 4.0 + 1e-9
+            @test abs(sp.dg - op.dg) <= 2.0 + 1e-9
+            @test abs(sp.gc - op.gc) <= 0.1 + 1e-9
+            @test s.subset_primer.target_binding >= 0.75 - 1e-12
+            @test s.other_primer.target_binding >= 0.75 - 1e-12
+            @test s.subset_primer.target_binding > s.subset_primer.cross_binding
+            @test s.other_primer.target_binding > s.other_primer.cross_binding
+            @test s.discrimination >= 0.05 - 1e-12
+            @test s.subset_primer.target_indices == [1, 2]
+            @test s.subset_primer.other_indices == [3, 4, 5]
+            @test DePPA.Primers._diff_exclusive_positions(sp, op) >= 1
+        end
+
+        mask = BitVector([true, true, false, false, false])
+        sites_mask = construct_differential_primers(msa, mask; kw...)
+        @test length(sites_mask) == length(sites)
+
+        pairs = construct_differential_amplicons(sites; amplicon_len = 45:70)
+        @test !isempty(pairs)
+        @test all(p -> p isa DifferentialAmplicon, pairs)
+        @test issorted(pairs; by = d -> d.discrimination, rev = true)
+        for p in pairs
+            @test p.subset.forward.is_forward && !p.subset.reverse.is_forward
+            @test p.other.forward.is_forward && !p.other.reverse.is_forward
+            @test last(p.subset.forward.pos) < first(p.subset.reverse.pos)
+            @test last(p.other.forward.pos) < first(p.other.reverse.pos)
+            amp_s = last(p.subset.reverse.pos) - first(p.subset.forward.pos) + 1
+            amp_o = last(p.other.reverse.pos) - first(p.other.forward.pos) + 1
+            @test amp_s in 45:70 && amp_o in 45:70
+            @test abs(p.subset.forward.tm.mean - p.subset.reverse.tm.mean) <= 4.0 + 1e-9
+            @test abs(p.other.forward.tm.mean - p.other.reverse.tm.mean) <= 4.0 + 1e-9
+            @test p.subset_binding >= 0.75 - 1e-12
+            @test p.other_binding >= 0.75 - 1e-12
+            @test p.subset_binding > p.subset_cross_binding
+            @test p.other_binding > p.other_cross_binding
+            @test p.discrimination <= min(p.forward_site.discrimination, p.reverse_site.discrimination) + 1e-12
+            @test isapprox(
+                p.discrimination,
+                min(
+                    p.forward_site.discrimination,
+                    p.reverse_site.discrimination,
+                    p.subset_binding - p.subset_cross_binding,
+                    p.other_binding - p.other_cross_binding,
+                );
+                atol = 1e-12,
+            )
+        end
+        @test_throws ArgumentError construct_differential_amplicons(sites; amplicon_len = -1:5)
+        @test_throws ArgumentError construct_differential_amplicons(sites; max_tm_diff = -1.0)
+        @test_throws ArgumentError construct_differential_amplicons(sites; min_binding = 1.1)
+        @test_throws ArgumentError construct_differential_amplicons(sites; min_discrimination = -1.0)
+        @test_throws ArgumentError construct_differential_amplicons(sites; sortby = :bad)
+
+        pairs_convenience = construct_differential_amplicons(
+            msa, [1, 2]; site_kwargs = kw, amplicon_len = 45:70,
+        )
+        @test length(pairs_convenience) == length(pairs)
+
+        nested = construct_nested_differential_primers(
+            msa, [1, 2];
+            site_kwargs = kw,
+            outer_pair_kwargs = (; amplicon_len = 55:75),
+            inner_pair_kwargs = (; amplicon_len = 20:45),
+            inner_margin = 2,
+            max_outer_pairs = 20,
+        )
+        @test !isempty(nested)
+        for n in nested
+            @test n isa NestedDifferentialAmplicon
+            outer, inner = n.outer, n.inner
+            left = max(last(outer.subset.forward.pos), last(outer.other.forward.pos)) + 3
+            right = min(first(outer.subset.reverse.pos), first(outer.other.reverse.pos)) - 3
+            @test first(inner.subset.forward.pos) >= left
+            @test last(inner.subset.reverse.pos) <= right
+            @test first(inner.other.forward.pos) >= left
+            @test last(inner.other.reverse.pos) <= right
+        end
+        @test_throws ArgumentError construct_nested_differential_primers(
+            msa, [1, 2]; inner_margin = -1, site_kwargs = kw,
+        )
+        @test_throws ArgumentError construct_nested_differential_primers(
+            msa, [1, 2]; max_outer_pairs = 0, site_kwargs = kw,
+        )
     end
 end

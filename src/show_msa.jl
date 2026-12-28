@@ -78,12 +78,13 @@ end
 
 function Base.show(io::IO, msa::AbstractMSA)
     n_sequences = nseqs(msa)
+    msa_name = msa isa MSAView ? "MSAView" : "MSA"
     if iszero(n_sequences)
-        print(io, "Empty ", typeof(msa))
+        print(io, "Empty ", msa_name)
         return
     end
     seq_length = length(msa)
-    print(io, typeof(msa), " with $n_sequences sequences of length $seq_length")
+    print(io, msa_name, " with $n_sequences sequences of length $seq_length")
     iszero(seq_length) && return
 
     terminal_height, terminal_width = displaysize(io)

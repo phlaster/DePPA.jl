@@ -1,16 +1,16 @@
-PCR primer pair for 66 seq. MSA, amplicon: 550:739 (190bp)
+PCR amplicon for 66 seq. MSA: 550:739 (190bp)
                                                      >______190bp______<       
 |==========================================================================768|
 Forward: GCGANYTVATCGARATCCGCG at 550:570 (Degenerate c…)
 Reverse: CSYGCATGAAATARAGYCCSTCC at 717:739 (Reverse comp…)
 Tm: 54.2±0.7 °C
-PCR primer pair for 66 seq. MSA, amplicon: 549:738 (190bp)
+PCR amplicon for 66 seq. MSA: 549:738 (190bp)
                                                      >______190bp______<       
 |==========================================================================768|
 Forward: GGCGANYTVATCGARATCCGC at 549:569 (Degenerate c…)
 Reverse: SYGCATGAAATARAGYCCSTCCG at 716:738 (Reverse comp…)
 Tm: 55.1±0.5 °C
-PCR primer pair for 66 seq. MSA, amplicon: 549:738 (190bp)
+PCR amplicon for 66 seq. MSA: 549:738 (190bp)
                                                      >______190bp______<       
 |==========================================================================768|
 Forward: GGCGANYTVATCGARATCCGCG at 549:570 (Degenerate c…)
