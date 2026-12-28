@@ -39,7 +39,7 @@ Calculate the GC content of an [`AbstractOligo`](@ref) as a fraction between 0.0
 For gapped oligomers, delegate to the parent sequence. For degenerate bases, use the
 expected GC content from [`Oligos.IUPAC_GC_CONTENT`](@ref).
 
-See also [`SeqFold.gc_cache`](@ref).
+See also [`SeqFold.complement`](@ref).
 """
 function SeqFold.gc_content(oligo::AbstractOligo)::Float64
     hasgaps(oligo) && return SeqFold.gc_content(parent(oligo))
@@ -84,59 +84,38 @@ function SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000
     hasgaps(oligo) && error("Folding not supported for gapped sequences")
     isempty(oligo) && return NaN
     total_variants = n_unique_oligos(oligo)
-    total_variants == 1 && return SeqFold.dg(String(oligo); temp=temp)
+    total_variants == 1 && return SeqFold.dg(String(oligo); temp=temp, molecule=:dna)
 
     T_K::Float64 = temp + 273.15
     R::Float64 = 1.9872e-3
     RT::Float64 = R * T_K
-    N::Int = clamp(total_variants, 1, max_samples)
+    N::Int = Int(min(total_variants, max_samples))
     ΔGs::Float64 = Inf64
-    if mode === :average
-        log_terms = Vector{Float16}(undef, N)
+    if mode === :average || mode === :worstcase
+        seqs = String[]
         if total_variants <= max_samples
-            for (i, o) in enumerate(nondegens(oligo))
-                ΔG = SeqFold.dg(String(o); temp=temp)
-                log_terms[i] = -ΔG / RT
+            sizehint!(seqs, N)
+            for o in nondegens(oligo)
+                push!(seqs, String(o))
             end
         else
-            for i in 1:N
-                o = sampleNondeg(oligo)
-                ΔG = SeqFold.dg(String(o); temp=temp)
-                log_terms[i] = -ΔG / RT
+            sizehint!(seqs, N)
+            for _ in 1:N
+                push!(seqs, String(sampleNondeg(oligo)))
             end
         end
-        log_Q = logsumexp(log_terms) - log(N)
-        ΔGs = -RT * log_Q
-    elseif mode === :worstcase
-        if total_variants <= max_samples
-            for o in nondegens(oligo)
-                ΔGs = min(SeqFold.dg(String(o); temp=temp), ΔGs)
-            end
+        energies = SeqFold.dg_batch(seqs; temp=temp, molecule=:dna)
+        if mode === :average
+            log_terms = [-ΔG / RT for ΔG in energies]
+            log_Q = logsumexp(log_terms) - log(N)
+            ΔGs = -RT * log_Q
         else
-            for _ in 1:max_samples
-                o = sampleNondeg(oligo)
-                ΔGs = min(SeqFold.dg(String(o); temp=temp), ΔGs)
-            end
+            ΔGs = minimum(energies)
         end
     else
         error("Invalid mode: $mode. Supported modes are :average and :worstcase.")
     end
     return round(ΔGs, digits=2)
-end
-
-"""
-    SeqFold.dg_cache(oligo::AbstractOligo; temp::Real=37.0) -> Matrix{Float64}
-
-Compute a matrix of free energy values for all possible subsequences of an [`AbstractOligo`](@ref).
-
-Delegates to `SeqFold.dg_cache` for the underlying non-degenerate, ungapped string representation.
-Gapped sequences are not supported.
-
-See also [`SeqFold.dg`](@ref), [`SeqFold.tm_cache`](@ref).
-"""
-function SeqFold.dg_cache(oligo::AbstractOligo; temp::Real=37.0)::Matrix{Float64}
-    hasgaps(oligo) && error("Free energy cache not supported for gapped sequences")
-    return SeqFold.dg_cache(String(Oligo(oligo)); temp=temp)
 end
 
 """
@@ -185,26 +164,35 @@ function SeqFold.tm(
         )
     end
 
-    T = zeros(Float64, min(i * j, max_samples))
-    Tm_min = -Inf64
-    Tm_max = Inf64
+    N::Int = Int(min(i * j, max_samples))
+    seq1s = String[]
+    seq2s = String[]
+    sizehint!(seq1s, N + 2)
+    sizehint!(seq2s, N + 2)
     if i * j > max_samples
-        for k in 1:max_samples
-            o1 = sampleNondeg(oligo1)
-            o2 = sampleNondeg(oligo2)
-            @inbounds T[k] = SeqFold.tm(String(o1), String(o2); conditions=conditions, kwargs...)
+        for _ in 1:N
+            push!(seq1s, String(sampleNondeg(oligo1)))
+            push!(seq2s, String(sampleNondeg(oligo2)))
         end
+        min1 = String(sample_min_gc(oligo1))
+        min2 = String(sample_min_gc(oligo2))
+        max1 = String(sample_max_gc(oligo1))
+        max2 = String(sample_max_gc(oligo2))
+        push!(seq1s, min1, max1)
+        push!(seq2s, min2, max2)
+        vals = SeqFold.tm_batch(seq1s, seq2s; conditions=conditions, kwargs...)
+        T = vals[1:N]
         Tm_min_sample, Tm_max_sample = extrema(T)
-        Tm_min = min(SeqFold.tm(String(sample_min_gc(oligo1)), String(sample_min_gc(oligo2)); conditions=conditions, kwargs...), Tm_min_sample)
-        Tm_max = max(SeqFold.tm(String(sample_max_gc(oligo1)), String(sample_max_gc(oligo2)); conditions=conditions, kwargs...), Tm_max_sample)
+        Tm_min = min(vals[N + 1], Tm_min_sample)
+        Tm_max = max(vals[N + 2], Tm_max_sample)
     else
-        counter = 1
         for o1 in nondegens(oligo1)
             for o2 in nondegens(oligo2)
-                @inbounds T[counter] = SeqFold.tm(String(o1), String(o2); conditions=conditions, kwargs...)
-                counter += 1
+                push!(seq1s, String(o1))
+                push!(seq2s, String(o2))
             end
         end
+        T = SeqFold.tm_batch(seq1s, seq2s; conditions=conditions, kwargs...)
         Tm_min, Tm_max = extrema(T)
     end
 
@@ -240,57 +228,17 @@ SeqFold.tm(
 ) = SeqFold.tm(oligo, SeqFold.complement(oligo); conditions=conditions, conf_int=conf_int, max_samples=max_samples, kwargs...)
 
 """
-    SeqFold.tm_cache(oligo1::AbstractOligo, oligo2::AbstractOligo; conditions=:pcr, kwargs...) -> Matrix{Float64}
-
-Compute a matrix of melting temperatures for all possible subsequences of an [`AbstractOligo`](@ref) pair.
-
-Delegates to `SeqFold.tm_cache` for the underlying non-degenerate, ungapped string representation.
-Gapped sequences are not supported.
-
-See also [`SeqFold.tm_cache`](@ref), [`SeqFold.tm`](@ref).
-"""
-function SeqFold.tm_cache(oligo1::AbstractOligo, oligo2::AbstractOligo; conditions=:pcr, kwargs...)::Matrix{Float64}
-    (hasgaps(oligo1) || hasgaps(oligo2)) && error("Melting temperature cache not supported for gapped sequences")
-    SeqFold.tm_cache(String(Oligo(oligo1)), String(Oligo(oligo2)); conditions=conditions, kwargs...)
-end
-
-"""
-    SeqFold.tm_cache(oligo::AbstractOligo; conditions=:pcr, kwargs...) -> Matrix{Float64}
-
-Compute a matrix of melting temperatures for all possible subsequences of an [`AbstractOligo`](@ref) matched with its complement.
-
-See also [`SeqFold.tm_cache`](@ref), [`SeqFold.complement`](@ref).
-"""
-SeqFold.tm_cache(
-    oligo::AbstractOligo;
-    
-    conditions=:pcr,
-    kwargs...
-)::Matrix{Float64} = SeqFold.tm_cache(oligo, SeqFold.complement(oligo); conditions=conditions, kwargs...)
-
-"""
-    SeqFold.dot_bracket(oligo::AbstractOligo, structs::Vector{SeqFold.Structure}) -> String
+    SeqFold.dot_bracket(oligo::AbstractOligo, folded::SeqFold.FoldResult) -> String
 
 Generate the dot-bracket notation representation of a predicted nucleic acid secondary structure for an [`AbstractOligo`](@ref).
 
-Delegates to `SeqFold.dot_bracket` for the underlying string representation.
+Delegates to `SeqFold.dot_bracket(folded)`; the sequence is taken from `folded.sequence`.
 
 See also [`SeqFold.dot_bracket`](@ref), [`SeqFold.fold`](@ref).
 """
 SeqFold.dot_bracket(
-    oligo::AbstractOligo, structs::Vector{SeqFold.Structure}
-) = SeqFold.dot_bracket(String(Oligo(oligo)), structs)
-
-"""
-    SeqFold.gc_cache(oligo::AbstractOligo) -> Matrix{Float64}
-
-Compute a matrix of GC scores for all possible subsequences of an [`AbstractOligo`](@ref).
-
-Delegates to `SeqFold.gc_cache` for the underlying non-degenerate string representation.
-
-See also [`SeqFold.gc_cache`](@ref), [`SeqFold.gc_content`](@ref).
-"""
-SeqFold.gc_cache(oligo::AbstractOligo)::Matrix{Float64} = SeqFold.gc_cache(String(Oligo(oligo)))
+    oligo::AbstractOligo, folded::SeqFold.FoldResult
+) = SeqFold.dot_bracket(folded)
 
 
 """
@@ -346,30 +294,24 @@ function Oligos.unfolded_proportion(oligo; temp, max_samples)
     R = 1.9872e-3
     RT = R * T_K
     if total_variants == 1
-        ΔG = SeqFold.dg(String(oligo); temp=temp)
+        ΔG = SeqFold.dg(String(oligo); temp=temp, molecule=:dna)
         K_f = exp(-ΔG / RT)
         return clamp(inv(1 + K_f), 0.0, 1.0)
     end
-    N = clamp(total_variants, 1, max_samples)
-    unfolded_fractions = Vector{Float64}(undef, N)
+    N = Int(min(total_variants, max_samples))
+    seqs = String[]
+    sizehint!(seqs, N)
     if total_variants <= max_samples
-        idx = 1
         for o in nondegens(oligo)
-            ΔG = SeqFold.dg(String(o); temp=temp)
-            K_f = exp(-ΔG / RT)
-            unfolded_fractions[idx] = inv(1 + K_f)
-            idx += 1
+            push!(seqs, String(o))
         end
-        avg_unfolded = mean(unfolded_fractions)
     else
-        for i in 1:N
-            o = sampleNondeg(oligo)
-            ΔG = SeqFold.dg(String(o); temp=temp)
-            K_f = exp(-ΔG / RT)
-            unfolded_fractions[i] = 1 / (1 + K_f)
+        for _ in 1:N
+            push!(seqs, String(sampleNondeg(oligo)))
         end
-        avg_unfolded = mean(unfolded_fractions)
     end
+    energies = SeqFold.dg_batch(seqs; temp=temp, molecule=:dna)
+    avg_unfolded = mean(inv(1 + exp(-ΔG / RT)) for ΔG in energies)
     return clamp(avg_unfolded, 0.0, 1.0)
 end
 

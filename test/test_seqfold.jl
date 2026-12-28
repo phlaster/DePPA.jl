@@ -65,10 +65,25 @@ Random.seed!(42)
         @test_throws ErrorException SeqFold.dg(GappedOligo("A-C"))
         @test_throws ErrorException SeqFold.dg(DegenOligo("ACNG"), mode = :invalid_mode)
 
-        # Non-degenerate should match SeqFold.dg(String, ...)
+        # Non-degenerate should match SeqFold.dg(String, ...) with explicit DNA model
         d1 = SeqFold.dg(Oligo("ATGGATTTAGATAGAT"))
-        d2 = SeqFold.dg("ATGGATTTAGATAGAT")
+        d2 = SeqFold.dg("ATGGATTTAGATAGAT"; molecule=:dna)
         @test d1 == d2
+
+        # T-less (A/C/G-only) oligos must use DNA parameters, not :auto RNA detection
+        @test SeqFold.dg(Oligo("GCGCGCGCGCG")) == SeqFold.dg("GCGCGCGCGCG"; molecule=:dna)
+        @test SeqFold.dg(Oligo("GCGCGCGCGCG")) != SeqFold.dg("GCGCGCGCGCG"; molecule=:rna)
+
+        # Degenerate expansion uses the batch API and preserves average/worstcase semantics
+        deg2 = DegenOligo("GCGCGSCGC")
+        variants = [String(o) for o in nondegens(deg2)]
+        energies = SeqFold.dg_batch(variants; temp=37.0, molecule=:dna)
+        RT = 1.9872e-3 * (37.0 + 273.15)
+        expected_avg = round(-RT * (log(sum(exp(-e / RT) for e in energies)) - log(length(energies))), digits=2)
+        @test SeqFold.dg(deg2; mode=:average, max_samples=10) == expected_avg
+        @test SeqFold.dg(deg2; mode=:worstcase, max_samples=10) == round(minimum(energies), digits=2)
+        @test SeqFold.dg(DegenOligo("SSSSSSSS"); max_samples=10, mode=:average) isa Float64
+        @test !isnan(SeqFold.dg(DegenOligo("SSSSSSSS"); max_samples=10, mode=:worstcase))
 
         # Degenerate: Average vs Worstcase
         deg = DegenOligo("ACNG", "test")
@@ -102,6 +117,12 @@ Random.seed!(42)
         @test tm1.mean == tm2
         @test tm1.min == tm1.max == tm1.mean
 
+        # T-less pair uses DNA Tm parameters
+        tless_pair = SeqFold.tm(Oligo("GCGCGCGCGC"), Oligo("CGCGCGCGCG"))
+        tless_str = SeqFold.tm("GCGCGCGCGC", "CGCGCGCGCG")
+        @test tless_pair.mean == tless_str
+        @test tless_pair.min == tless_pair.max == tless_pair.mean
+
         # Degenerate pair
         tm_deg = SeqFold.tm(
             DegenOligo("ACGTACGN"),
@@ -122,34 +143,22 @@ Random.seed!(42)
         @test tm_samp.mean isa Float64
     end
 
-    @testset "Cache Methods" begin
-        o = Oligo("ACGTACGT")
-        d = DegenOligo("ACGTACGT")
-
-        @test_throws ErrorException SeqFold.dg_cache(GappedOligo("A-C-G"), temp = 37.0)
-        @test_throws ErrorException SeqFold.tm_cache(
-            GappedOligo("A-C-G"),
-            GappedOligo("A-C-G"),
-        )
-
-        @test size(SeqFold.dg_cache(o, temp = 37.0)) == (8, 8)
-        @test size(SeqFold.dg_cache(d, temp = 37.0)) == (8, 8)
-
-        @test size(SeqFold.tm_cache(o, o)) == (8, 8)
-        @test size(SeqFold.tm_cache(d, d)) == (8, 8)
-        @test size(SeqFold.tm_cache(o)) == (8, 8) # Self-complement cache
-
-        @test size(SeqFold.gc_cache(o)) == (8, 8)
-        @test size(SeqFold.gc_cache(d)) == (8, 8)
+    @testset "Removed legacy cache API" begin
+        @test !isdefined(SeqFold, :dg_cache)
+        @test !isdefined(SeqFold, :tm_cache)
+        @test !isdefined(SeqFold, :gc_cache)
+        @test !isdefined(SeqFold, :Structure)
     end
 
-    @testset "Dot Bracket" begin
+    @testset "Dot Bracket and FoldResult" begin
         seq_str = "GGGAGGTCGTTACATCTGGGTAACACCGGTACTGATCCGGTGACCTCCC"
         o = Oligo(seq_str)
-        structs = SeqFold.fold(seq_str)
+        folded = SeqFold.fold(seq_str; molecule=:dna)
 
-        db_str = SeqFold.dot_bracket(seq_str, structs)
-        db_o = SeqFold.dot_bracket(o, structs)
+        @test folded isa SeqFold.FoldResult
+        @test folded.sequence == seq_str
+        db_str = SeqFold.dot_bracket(folded)
+        db_o = SeqFold.dot_bracket(o, folded)
 
         @test db_o == db_str
         @test length(db_o) == length(seq_str)
@@ -166,6 +175,12 @@ Random.seed!(42)
         # Single variant
         p1 = Oligos.unfolded_proportion(Oligo("ACGTACGT"), temp = 37.0, max_samples = 10)
         @test 0.0 <= p1 <= 1.0
+
+        # T-less single variant uses DNA parameters
+        p_tless = Oligos.unfolded_proportion(Oligo("GCGCGCGCGCG"), temp = 37.0, max_samples = 10)
+        RT = 1.9872e-3 * (37.0 + 273.15)
+        dg_tless = SeqFold.dg("GCGCGCGCGCG"; temp=37.0, molecule=:dna)
+        @test p_tless ≈ clamp(inv(1 + exp(-dg_tless / RT)), 0.0, 1.0)
 
         # Degenerate (enumeration)
         p2 = Oligos.unfolded_proportion(
