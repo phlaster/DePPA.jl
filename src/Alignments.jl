@@ -18,6 +18,7 @@ function _bootstrap_base_counts(
     bootstrap::Int;
     progress_label::String,
     barlen::Int,
+    rng = nothing,
 )
     n = length(seqs)
     L = length(first(seqs))
@@ -29,7 +30,7 @@ function _bootstrap_base_counts(
 
     if bootstrap > 1
         @showprogress desc = progress_label barlen = barlen for b in 1:bootstrap
-            boot_rows = rand(1:n, n)
+            boot_rows = isnothing(rng) ? rand(1:n, n) : rand(rng, 1:n, n)
 
             Threads.@threads for j in 1:L
                 pos_counts = zeros(4)
@@ -71,28 +72,33 @@ abstract type AbstractMSA end
 """
     MSA <: AbstractMSA
 
-A concrete Multiple Sequence Alignment type. Stores sequences and precomputed base frequencies.
+A concrete Multiple Sequence Alignment type. Stores sequences, precomputed base
+frequencies/variances, bootstrap count, and the seed used for bootstrap resampling.
 """
 struct MSA <: AbstractMSA
     seqs::Vector{<:AbstractGapped}
     base_count::Matrix{Float64}
     base_var::Matrix{Float64}
     bootstrap::Int
+    seed::Union{Nothing,Int}
 
     function MSA(seqs::Vector{<:AbstractString}; bootstrap::Int = 0, seed = nothing)
         bootstrap >= 0 || throw(ArgumentError("bootstrap must be non-negative"))
-        isnothing(seed) || Random.seed!(seed)
+        seed_value = isnothing(seed) ? nothing : Int(seed)
 
-        isempty(seqs) && return new(GappedOligo[], zeros(4, 0), zeros(4, 0), bootstrap)
+        isempty(seqs) &&
+            return new(GappedOligo[], zeros(4, 0), zeros(4, 0), bootstrap, seed_value)
 
+        rng = isnothing(seed_value) ? nothing : MersenneTwister(seed_value)
         base_count, base_var = _bootstrap_base_counts(
             seqs,
             bootstrap;
             progress_label = rpad("Bootstrap, $bootstrap it.", 25),
             barlen = 10,
+            rng = rng,
         )
         gapped_seqs = GappedOligo.(seqs)
-        return new(gapped_seqs, base_count, base_var, bootstrap)
+        return new(gapped_seqs, base_count, base_var, bootstrap, seed_value)
     end
 end
 
@@ -100,11 +106,18 @@ end
     MSAView <: AbstractMSA
 
 A lightweight view into an [`MSA`](@ref), representing a submatrix of rows and columns.
+Row ranges and column ranges are validated against the parent dimensions on construction.
 """
 struct MSAView <: AbstractMSA
     parent::AbstractMSA
     rows::UnitRange{Int}
     cols::UnitRange{Int}
+
+    function MSAView(parent::AbstractMSA, rows::UnitRange{Int}, cols::UnitRange{Int})
+        (_valid_msa_range(rows, nseqs(parent)) && _valid_msa_range(cols, length(parent))) ||
+            throw(BoundsError(parent, (rows, cols)))
+        return new(parent, rows, cols)
+    end
 end
 
 _returnrows(m::AbstractMSA) = m
@@ -217,7 +230,8 @@ See also [`MSAView`](@ref).
 """
 function MSA(msav::MSAView; bootstrap::Int = 0, seed = nothing)
     seqs = [getsequence(msav, i) for i in 1:nseqs(msav)]
-    return MSA(seqs; bootstrap = bootstrap, seed = seed)
+    effective_seed = isnothing(seed) ? root(msav).seed : seed
+    return MSA(seqs; bootstrap = bootstrap, seed = effective_seed)
 end
 
 """
@@ -360,12 +374,22 @@ getsequence(msa::AbstractMSA, row::Int, col::Int) = getsequence(msa, row)[col]
 _is_full_height(msa::MSA) = true
 _is_full_height(msav::MSAView) = msav.rows == 1:nseqs(root(msav))
 
+function _require_full_height(msav::MSAView, what::AbstractString)
+    _is_full_height(msav) || throw(ArgumentError(
+        "$what is not supported for row-sliced MSAView; recompute from the selected rows instead",
+    ))
+    return nothing
+end
+
 """
     get_base_count(msa::AbstractMSA, pos::Int)
     get_base_count(msa::AbstractMSA, interval::UnitRange{Int})
     get_base_count(msa::AbstractMSA)
 
 Get base frequency counts from an MSA.
+
+Row-sliced `MSAView`s (a subset of rows) are not supported for precomputed base
+counts and throw `ArgumentError`; full-height column-sliced views are supported.
 
 # Arguments
 - `msa::AbstractMSA`: The MSA.
@@ -381,21 +405,13 @@ get_base_count(msa::MSA, pos::Int) = @view msa.base_count[:, pos]
 get_base_count(msa::MSA, interval::UnitRange{Int}) = @view msa.base_count[:, interval]
 get_base_count(msa::MSA) = msa.base_count
 function get_base_count(msav::MSAView, pos::Int)
-    if !_is_full_height(msav)
-        throw(ErrorException(
-            "get_base_count not supported for views that slice rows (height), as it requires recomputation",
-        ))
-    end
+    _require_full_height(msav, "get_base_count")
     1 <= pos <= length(msav) || throw(BoundsError(msav, pos))
     abs_pos = first(msav.cols) + pos - 1
     return @view root(msav).base_count[:, abs_pos]
 end
 function get_base_count(msav::MSAView, interval::UnitRange{Int})
-    if !_is_full_height(msav)
-        throw(ErrorException(
-            "get_base_count not supported for views that slice rows (height), as it requires recomputation",
-        ))
-    end
+    _require_full_height(msav, "get_base_count")
     _valid_msa_range(interval, length(msav)) || throw(BoundsError(msav, interval))
     abs_start = first(msav.cols) + first(interval) - 1
     abs_interval = abs_start:(abs_start + length(interval) - 1)
@@ -408,30 +424,23 @@ get_base_count(msav::MSAView) = get_base_count(msav, 1:length(msav))
     get_base_var(msa::AbstractMSA, interval::UnitRange{Int})
     get_base_var(msa::AbstractMSA)
 
-Get bootstrap base frequency variances from an MSA. Rows that slice the view
-height are not supported and throw `ErrorException`.
+Get bootstrap base frequency variances from an MSA. Row-sliced `MSAView`s are
+not supported for precomputed variances and throw `ArgumentError`; full-height
+column-sliced views are supported.
 """
 get_base_var(msa::MSA, pos::Int) = @view msa.base_var[:, pos]
 get_base_var(msa::MSA, interval::UnitRange{Int}) = @view msa.base_var[:, interval]
 get_base_var(msa::MSA) = msa.base_var
 
 function get_base_var(msav::MSAView, pos::Int)
-    if !_is_full_height(msav)
-        throw(ErrorException(
-            "get_base_var not supported for views that slice rows (height), as it requires recomputation",
-        ))
-    end
+    _require_full_height(msav, "get_base_var")
     1 <= pos <= length(msav) || throw(BoundsError(msav, pos))
     abs_pos = first(msav.cols) + pos - 1
     return @view root(msav).base_var[:, abs_pos]
 end
 
 function get_base_var(msav::MSAView, interval::UnitRange{Int})
-    if !_is_full_height(msav)
-        throw(ErrorException(
-            "get_base_var not supported for views that slice rows (height), as it requires recomputation",
-        ))
-    end
+    _require_full_height(msav, "get_base_var")
     _valid_msa_range(interval, length(msav)) || throw(BoundsError(msav, interval))
     abs_start = first(msav.cols) + first(interval) - 1
     abs_interval = abs_start:(abs_start + length(interval) - 1)
@@ -446,6 +455,7 @@ get_base_var(msav::MSAView) = get_base_var(msav, 1:length(msav))
     msadepth(msa::AbstractMSA)
 
 Calculate sequence depth (coverage) at positions. Depth is the sum of base probabilities, capped at 1.0.
+Row-sliced `MSAView`s throw `ArgumentError`; full-height column-sliced views are supported.
 
 # Arguments
 - `msa::AbstractMSA`: The MSA.
@@ -475,6 +485,7 @@ end
     msadet(msa::AbstractMSA)
 
 Calculate sequence determinacy at positions. Determinacy is the maximum base frequency normalized by total coverage.
+Row-sliced `MSAView`s throw `ArgumentError`; full-height column-sliced views are supported.
 
 # Arguments
 - `msa::AbstractMSA`: The MSA.
@@ -505,6 +516,7 @@ end
     consensus_major(msa::AbstractMSA, interval::UnitRange{Int})
 
 Generate a majority-rule consensus sequence using simple majority rule, ignoring gap characters.
+Row-sliced `MSAView`s throw `ArgumentError`; full-height column-sliced views are supported.
 
 # Arguments
 - `msa::AbstractMSA`: The MSA.
@@ -535,6 +547,7 @@ end
     consensus_degen(msa::AbstractMSA, interval::UnitRange{Int}; slack::Real=0.0)
 
 Generate a degenerate consensus sequence allowing ambiguity. Bases with frequency > `slack` are included in the degeneracy.
+Row-sliced `MSAView`s throw `ArgumentError`; full-height column-sliced views are supported.
 
 # Arguments
 - `msa::AbstractMSA`: The MSA.
@@ -578,6 +591,7 @@ end
     dry_msa(msa::AbstractMSA; gap_content::Real=1.0)
 
 Remove columns and rows with excessive gap content. Columns with no non-gap characters are always removed. Rows with gap proportion > `gap_content` are removed.
+Row-sliced `MSAView`s throw `ArgumentError`; full-height column-sliced views are supported.
 
 # Arguments
 - `msa::AbstractMSA`: The MSA.
@@ -604,15 +618,16 @@ function dry_msa(msa::AbstractMSA; gap_content::Real = 1.0)
             push!(kept_rows, i)
         end
     end
+    root_seed = root(msa).seed
     if isempty(kept_rows)
-        return MSA(GappedOligo[]; bootstrap = bval(msa))
+        return MSA(GappedOligo[]; bootstrap = bval(msa), seed = root_seed)
     end
     new_seqs = Vector{GappedOligo}(undef, length(kept_rows))
     for (k, row) in enumerate(kept_rows)
         sub_str = join(getsequence(msa, row, j) for j in non_gap_cols)
         new_seqs[k] = GappedOligo(sub_str, description(getsequence(msa, row)))
     end
-    return MSA(new_seqs; bootstrap = bval(msa))
+    return MSA(new_seqs; bootstrap = bval(msa), seed = root_seed)
 end
 
 """

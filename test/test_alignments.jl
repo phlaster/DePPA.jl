@@ -52,17 +52,47 @@ using Random
 
         mb1 = MSA(seqs; bootstrap = 5, seed = 123)
         mb2 = MSA(seqs; bootstrap = 5, seed = 123)
+        @test mb1.seed == 123
+        @test mb2.seed == 123
         @test get_base_count(mb1) == get_base_count(mb2)
         @test get_base_var(mb1) == get_base_var(mb2)
         @test size(get_base_var(mb1)) == (4, 4)
         @test all(>=(0.0), get_base_var(mb1))
         @test sum(get_base_count(mb1, 1)) ≈ 1.0
 
+        # Explicit seed must use a local RNG and not perturb the global RNG
+        Random.seed!(777)
+        expected_rand = rand()
+        Random.seed!(777)
+        MSA(seqs; bootstrap = 5, seed = 123)
+        @test rand() == expected_rand
+
+        # Without a seed, global RNG seeding still determines the bootstrap
+        Random.seed!(2024)
+        g1 = MSA(seqs; bootstrap = 5)
+        Random.seed!(2024)
+        g2 = MSA(seqs; bootstrap = 5)
+        @test isnothing(g1.seed)
+        @test get_base_count(g1) == get_base_count(g2)
+        @test get_base_var(g1) == get_base_var(g2)
+
         view = mb1[:, 2:3]
         @test bval(view) == bval(mb1)
         @test get_base_var(view) == get_base_var(mb1, 2:3)
         @test get_base_var(view, 1) == get_base_var(mb1, 2)
-        @test_throws ErrorException get_base_var(mb1[1:2, :])
+        @test msadepth(view) == msadepth(mb1, 2:3)
+        @test msadet(view) == msadet(mb1, 2:3)
+        @test String(consensus_major(view)) == String(consensus_major(mb1, 2:3))
+        @test String(consensus_degen(view)) == String(consensus_degen(mb1, 2:3))
+        row_view = mb1[1:2, :]
+        @test_throws ArgumentError get_base_count(row_view)
+        @test_throws ArgumentError get_base_count(row_view, 1)
+        @test_throws ArgumentError get_base_var(row_view)
+        @test_throws ArgumentError msadepth(row_view, 1)
+        @test_throws ArgumentError msadet(row_view, 1)
+        @test_throws ArgumentError consensus_major(row_view, 1)
+        @test_throws ArgumentError consensus_degen(row_view, 1)
+        @test_throws ArgumentError dry_msa(row_view)
         @test_throws BoundsError get_base_var(view, 3)
         @test_throws BoundsError get_base_count(view, 3)
         @test_throws BoundsError get_base_count(view, 0)
@@ -257,7 +287,16 @@ using Random
 
         @test_throws ArgumentError dry_msa(msa; gap_content = -0.1)
         @test_throws ArgumentError dry_msa(msa; gap_content = 1.1)
-        @test_throws ErrorException dry_msa(msa[1:1, :])
+        @test_throws ArgumentError dry_msa(msa[1:1, :])
+
+        # Bootstrap seed is propagated and dry_msa stays reproducible
+        msa_boot = MSA(["A-CG", "ACGT", "A--T"]; bootstrap = 5, seed = 99)
+        d1 = dry_msa(msa_boot; gap_content = 0.75)
+        d2 = dry_msa(msa_boot; gap_content = 0.75)
+        @test bval(d1) == 5
+        @test d1.seed == 99
+        @test get_base_count(d1) == get_base_count(d2)
+        @test get_base_var(d1) == get_base_var(d2)
     end
 
     @testset "Nucleotide Diversity" begin
@@ -339,7 +378,7 @@ using Random
 
         # Base counts from partial height view (should throw)
         view_row = msa[1:1, 1:4]
-        @test_throws ErrorException get_base_count(view_row, 1)
+        @test_throws ArgumentError get_base_count(view_row, 1)
 
         # Depth and determinacy on view
         @test msadepth(view, 1) == msadepth(msa, 2)
@@ -384,5 +423,25 @@ using Random
         row_view = msa[1:1, 1:2]
         @test String(getsequence(row_view, 1)) == "AC"
         @test_throws BoundsError getsequence(row_view, 2)
+
+        # Direct MSAView construction validates ranges
+        @test_throws BoundsError MSAView(msa, 1:3, 1:4)
+        @test_throws BoundsError MSAView(msa, 1:2, 1:5)
+        @test_throws BoundsError MSAView(msa, 0:1, 1:2)
+        empty_direct = MSAView(msa, 1:0, 1:0)
+        @test nseqs(empty_direct) == 0
+        @test width(empty_direct) == 0
+
+        # Materializing a view inherits the root bootstrap seed by default
+        msa_boot = MSA(["ACGT", "TGCA", "GGGG"]; bootstrap = 5, seed = 123)
+        view_boot = msa_boot[:, 2:3]
+        mat_boot = MSA(view_boot; bootstrap = 5)
+        @test mat_boot.seed == 123
+        @test bval(mat_boot) == 5
+        direct_boot = MSA(["CG", "GC", "GG"]; bootstrap = 5, seed = 123)
+        @test get_base_count(mat_boot) == get_base_count(direct_boot)
+        @test get_base_var(mat_boot) == get_base_var(direct_boot)
+        mat_override = MSA(view_boot; bootstrap = 5, seed = 456)
+        @test mat_override.seed == 456
     end
 end

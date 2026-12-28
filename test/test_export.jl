@@ -141,22 +141,22 @@ end
     p_rev = Primer{Oligo}(msa, 5:8, false, Oligo("TGCA", "Rev"), 3, tm, -5.0, 0.5, 0.0)
 
     io = IOBuffer()
-    @test export_evrogen(io, p_deg) === nothing
+    @test export_evrogen(io, p_deg) |> isnothing
     @test String(take!(io)) == "MyDegen_F_1; ACGYS; 0.04\n"
 
     io = IOBuffer()
-    @test export_evrogen(io, p_adp) === nothing
+    @test export_evrogen(io, p_adp) |> isnothing
     @test String(take!(io)) == "Adp_F_1; GGGACGTACGT; 0.04\n"
 
     io = IOBuffer()
-    @test export_evrogen(io, p_oligo) === nothing
+    @test export_evrogen(io, p_oligo) |> isnothing
     @test String(take!(io)) == "OligoP_F_1; ACGT; 0.04\n"
 
     io = IOBuffer()
-    @test export_evrogen(io, Primer{DegenOligo}[]) === nothing
+    @test export_evrogen(io, Primer{DegenOligo}[]) |> isnothing
     @test String(take!(io)) == ""
     io = IOBuffer()
-    @test export_evrogen(io, Pair{Primer{DegenOligo},Primer{DegenOligo}}[]) === nothing
+    @test export_evrogen(io, Pair{Primer{DegenOligo},Primer{DegenOligo}}[]) |> isnothing
     @test String(take!(io)) == ""
 
     io = IOBuffer()
