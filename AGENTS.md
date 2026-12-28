@@ -134,8 +134,14 @@ minimum-version change before writing code.
 ## Release and branches
 
 - `dev` integrates, `master` releases; CI and docs deploy trigger on
-  `master`/tags and on pull requests. Work in `dev` or a feature branch, and do
-  not merge or push releases without explicit confirmation.
+  `master`/tags and on pull requests. Do not merge or push releases without
+  explicit confirmation.
+- **Feature work always starts on a new branch** and commits go there; do not
+  commit feature work directly to `dev` or `master`. Name the branch by the
+  issue number when the work tracks an issue (e.g. `feat/21-seqfold-1x` or
+  `fix/17-bug-name`). `dev` is the integration branch: merge feature branches
+  into `dev` only after the verification gates pass. `master` receives no
+  direct commits.
 - Releases follow `.agents/skills/release/SKILL.md`, including the `[compat]`
   review for `SeqFold`, `MAFFT_jll` and `NCBIBlast`.
 
