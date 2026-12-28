@@ -142,6 +142,9 @@ minimum-version change before writing code.
   `fix/17-bug-name`). `dev` is the integration branch: merge feature branches
   into `dev` only after the verification gates pass. `master` receives no
   direct commits.
+- When a feature branch is merged into `dev` and pushed to `origin/dev`, close
+  the corresponding GitHub Project card (move its `Status` to `Done` and close
+  the issue when the work is complete).
 - Releases follow `.agents/skills/release/SKILL.md`, including the `[compat]`
   review for `SeqFold`, `MAFFT_jll` and `NCBIBlast`.
 
