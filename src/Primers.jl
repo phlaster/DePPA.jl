@@ -349,6 +349,19 @@ function Oligos.nondegens(primer::AbstractPrimer)
 end
 Oligos.oligo_range(primer::AbstractPrimer)::UnitRange{Int} = primer.pos
 
+@inline function _iupac_probs(c::Char)
+    return get(IUPAC_PROBS, c, (0.0, 0.0, 0.0, 0.0))
+end
+
+function _sequence_probs(seq::AbstractString)
+    n = length(seq)
+    probs = Vector{NTuple{4, Float64}}(undef, n)
+    @inbounds for j in 1:n
+        probs[j] = _iupac_probs(seq[j])
+    end
+    return probs
+end
+
 """
     _has_nonspecific_match(primer_seq::AbstractString, msa::AbstractMSA, skip_interval; min_identity=0.75) -> Bool
 
@@ -371,12 +384,13 @@ function _has_nonspecific_match(
 
     p_seq = String(p_oligo)
     rc_seq = String(_ext_revcomp(p_oligo))
-
+    bc = get_base_count(msa)
     threshold = plen * min_identity
 
     # Local function to slide a sequence over the MSA base count matrix
     function _check_seq(seq::AbstractString)::Bool
-        for startpos in 1:(L-plen+1)
+        probs = _sequence_probs(seq)
+        @inbounds for startpos in 1:(L-plen+1)
             # Skip if the window overlaps with the target interval
             if !isnothing(skip_interval)
                 window_end = startpos + plen - 1
@@ -390,19 +404,19 @@ function _has_nonspecific_match(
 
             for j in 1:plen
                 col_idx = startpos + j - 1
-                col_probs = get_base_count(msa, col_idx)
+                c1 = bc[1, col_idx]
+                c2 = bc[2, col_idx]
+                c3 = bc[3, col_idx]
+                c4 = bc[4, col_idx]
 
                 # Skip windows with significant gaps (depth < 0.5)
-                if sum(col_probs) < 0.5
+                if c1 + c2 + c3 + c4 < 0.5
                     valid = false
                     break
                 end
 
-                p_char = seq[j]
-                p_probs = get(IUPAC_PROBS, p_char, (0.0, 0.0, 0.0, 0.0))
-
-                # Accumulate probability of match
-                match_score += sum(p_probs .* col_probs)
+                p = probs[j]
+                match_score += p[1] * c1 + p[2] * c2 + p[3] * c3 + p[4] * c4
 
                 # Early exit if max possible score is below threshold
                 if match_score + (plen - j) < threshold
@@ -460,25 +474,26 @@ function miniblast(
     threshold::Real=0.75,
 )::Vector{MiniBlastHit}
     0 <= threshold <= 1 || throw(ArgumentError("threshold must be in [0,1]"))
-    function _search_strand!(hits, seq, L, plen, threshold, strand)
+    function _search_strand!(hits, probs, bc, L, plen, threshold, strand)
         abs_match_threshold = plen * threshold
-        for startpos in 1:(L-plen+1)
+        @inbounds for startpos in 1:(L-plen+1)
             match_score = 0.0
             valid = true
 
             for j in 1:plen
                 col_idx = startpos + j - 1
-                col_probs = get_base_count(target_msa, col_idx)
+                c1 = bc[1, col_idx]
+                c2 = bc[2, col_idx]
+                c3 = bc[3, col_idx]
+                c4 = bc[4, col_idx]
 
-                if sum(col_probs) < 0.5
+                if c1 + c2 + c3 + c4 < 0.5
                     valid = false
                     break
                 end
 
-                p_char = seq[j]
-                p_probs = get(IUPAC_PROBS, p_char, (0.0, 0.0, 0.0, 0.0))
-
-                match_score += sum(p_probs .* col_probs)
+                p = probs[j]
+                match_score += p[1] * c1 + p[2] * c2 + p[3] * c3 + p[4] * c4
 
                 if match_score + (plen - j) < abs_match_threshold
                     valid = false
@@ -497,11 +512,11 @@ function miniblast(
     plen = length(q_oligo)
     L = width(target_msa)
     (iszero(plen) || plen > L) && return MiniBlastHit[]
+    bc = get_base_count(target_msa)
 
     hits = MiniBlastHit[]
-
-    _search_strand!(hits, q_oligo, L, plen, threshold, :forward)
-    _search_strand!(hits, _ext_revcomp(q_oligo), L, plen, threshold, :reverse)
+    _search_strand!(hits, _sequence_probs(String(q_oligo)), bc, L, plen, threshold, :forward)
+    _search_strand!(hits, _sequence_probs(String(_ext_revcomp(q_oligo))), bc, L, plen, threshold, :reverse)
 
     sort!(hits, by=h -> h.identity, rev=true)
     return hits
@@ -715,8 +730,11 @@ function construct_primers(
         head_len = len - tail_len
         head_len < 0 && return nothing
 
-        depths = msadepth(msa, interval)
-        any(<(min_msadepth), depths) && return nothing
+        @inbounds for pos in interval
+            depth = base_count[1, pos] + base_count[2, pos] +
+                    base_count[3, pos] + base_count[4, pos]
+            depth < min_msadepth && return nothing
+        end
 
         if is_forward
             head_interval = first(interval):(first(interval)+head_len-1)

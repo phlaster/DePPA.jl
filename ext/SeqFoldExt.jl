@@ -104,7 +104,7 @@ function SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000
         else
             sizehint!(seqs, N)
             for _ in 1:N
-                push!(seqs, String(sampleNondeg(oligo)))
+                push!(seqs, Oligos._sample_nondegen_string(oligo))
             end
         end
         energies = SeqFold.dg_batch(seqs; temp=temp, molecule=:dna)
@@ -175,8 +175,8 @@ function SeqFold.tm(
     sizehint!(seq2s, N + 2)
     if i * j > max_samples
         for _ in 1:N
-            push!(seq1s, String(sampleNondeg(oligo1)))
-            push!(seq2s, String(sampleNondeg(oligo2)))
+            push!(seq1s, Oligos._sample_nondegen_string(oligo1))
+            push!(seq2s, Oligos._sample_nondegen_string(oligo2))
         end
         min1 = String(sample_min_gc(oligo1))
         min2 = String(sample_min_gc(oligo2))
@@ -312,7 +312,7 @@ function Oligos.unfolded_proportion(oligo; temp, max_samples)
         end
     else
         for _ in 1:N
-            push!(seqs, String(sampleNondeg(oligo)))
+            push!(seqs, Oligos._sample_nondegen_string(oligo))
         end
     end
     energies = SeqFold.dg_batch(seqs; temp=temp, molecule=:dna)

@@ -13,6 +13,18 @@ export msadepth, msadet, root, bval
 export consensus_major, consensus_degen, dry_msa, nucleotide_diversity
 export setMSAShowStyle!, setMSAconsensusShowType!
 
+const _IUPAC_MASK_TO_CHAR = let
+    table = Vector{Char}(undef, 15)
+    for (bases, code) in IUPAC_V2B
+        mask = 0
+        for (idx, base) in enumerate(NON_DEGEN_BASES)
+            base in bases && (mask |= 1 << (idx - 1))
+        end
+        table[mask] = code
+    end
+    Tuple(table)
+end
+
 function _bootstrap_base_counts(
     seqs::Vector{<:AbstractString},
     bootstrap::Int;
@@ -32,31 +44,51 @@ function _bootstrap_base_counts(
         @showprogress desc = progress_label barlen = barlen for b in 1:bootstrap
             boot_rows = isnothing(rng) ? rand(1:n, n) : rand(rng, 1:n, n)
 
-            Threads.@threads for j in 1:L
-                pos_counts = zeros(4)
-                for idx in boot_rows
-                    c = uppercase(seqs[idx][j])
-                    probs = get(IUPAC_PROBS, c, (0.0, 0.0, 0.0, 0.0))
-                    pos_counts .+= probs
+            Threads.@threads :static for j in 1:L
+                ca = cc = cg = ct = 0.0
+                @inbounds for idx in boot_rows
+                    base = uppercase(seqs[idx][j])
+                    probs = get(IUPAC_PROBS, base, (0.0, 0.0, 0.0, 0.0))
+                    ca += probs[1]
+                    cc += probs[2]
+                    cg += probs[3]
+                    ct += probs[4]
                 end
-                current_freq = pos_counts / n
+                fa = ca / n
+                fc = cc / n
+                fg = cg / n
+                ft = ct / n
 
-                delta = current_freq .- mean_counts[:, j]
-                mean_counts[:, j] .+= delta ./ b
-                delta2 = current_freq .- mean_counts[:, j]
-                var_counts[:, j] .+= delta .* delta2
+                da = fa - mean_counts[1, j]
+                mean_counts[1, j] += da / b
+                var_counts[1, j] += da * (fa - mean_counts[1, j])
+                dc = fc - mean_counts[2, j]
+                mean_counts[2, j] += dc / b
+                var_counts[2, j] += dc * (fc - mean_counts[2, j])
+                dg = fg - mean_counts[3, j]
+                mean_counts[3, j] += dg / b
+                var_counts[3, j] += dg * (fg - mean_counts[3, j])
+                dt = ft - mean_counts[4, j]
+                mean_counts[4, j] += dt / b
+                var_counts[4, j] += dt * (ft - mean_counts[4, j])
             end
         end
         var_counts ./= (bootstrap - 1)
     else
-        Threads.@threads for j in 1:L
-            counts = zeros(4)
-            for s in seqs
-                c = uppercase(s[j])
-                probs = get(IUPAC_PROBS, c, (0.0, 0.0, 0.0, 0.0))
-                counts .+= probs
+        Threads.@threads :static for j in 1:L
+            ca = cc = cg = ct = 0.0
+            @inbounds for s in seqs
+                base = uppercase(s[j])
+                probs = get(IUPAC_PROBS, base, (0.0, 0.0, 0.0, 0.0))
+                ca += probs[1]
+                cc += probs[2]
+                cg += probs[3]
+                ct += probs[4]
             end
-            mean_counts[:, j] = counts / n
+            mean_counts[1, j] = ca / n
+            mean_counts[2, j] = cc / n
+            mean_counts[3, j] = cg / n
+            mean_counts[4, j] = ct / n
         end
     end
     return mean_counts, var_counts
@@ -537,7 +569,11 @@ function consensus_major(msa::AbstractMSA, pos::Int)
     return NON_DEGEN_BASES[argmax(p)]
 end
 function consensus_major(msa::AbstractMSA, interval::UnitRange{Int} = 1:width(msa))
-    seq = join(consensus_major(msa, j) for j in interval)
+    chars = Vector{Char}(undef, length(interval))
+    for (k, j) in enumerate(interval)
+        chars[k] = consensus_major(msa, j)
+    end
+    seq = String(chars)
     desc = "Major consensus for $(nseqs(msa)) seq MSA"
     return GappedOligo(seq, desc)
 end
@@ -564,17 +600,18 @@ See also [`consensus_major`](@ref), [`get_base_count`](@ref).
 function consensus_degen(msa::AbstractMSA, pos::Int; slack::Real = 0.0)::Char
     0 ≤ slack < 1 || throw(ArgumentError("slack must be in [0,1)"))
     mean_p = get_base_count(msa, pos)
-    if sum(mean_p) < 0.5
-        return '-'
-    end
-
     var_p = get_base_var(msa, pos)
-    conf_p = max.(0.0, mean_p .- sqrt.(var_p))
-
-    active = findall(>(slack), conf_p)
-    isempty(active) && return '-'
-    bs = NON_DEGEN_BASES[active]
-    return IUPAC_V2B[bs]
+    @inbounds begin
+        mean_p[1] + mean_p[2] + mean_p[3] + mean_p[4] < 0.5 && return '-'
+        mask = 0
+        for k in 1:4
+            if mean_p[k] - sqrt(var_p[k]) > slack
+                mask |= 1 << (k - 1)
+            end
+        end
+        iszero(mask) && return '-'
+        return _IUPAC_MASK_TO_CHAR[mask]
+    end
 end
 
 function consensus_degen(
@@ -582,7 +619,11 @@ function consensus_degen(
     interval::UnitRange{Int} = 1:width(msa);
     slack::Real = 0.0,
 )::GappedOligo
-    seq = join(consensus_degen(msa, j; slack = slack) for j in interval)
+    chars = Vector{Char}(undef, length(interval))
+    for (k, j) in enumerate(interval)
+        chars[k] = consensus_degen(msa, j; slack = slack)
+    end
+    seq = String(chars)
     desc = "Degenerate consensus for $(nseqs(msa)) seq MSA"
     return GappedOligo(seq, desc)
 end
@@ -602,18 +643,29 @@ Row-sliced `MSAView`s throw `ArgumentError`; full-height column-sliced views are
 """
 function dry_msa(msa::AbstractMSA; gap_content::Real = 1.0)
     0 ≤ gap_content ≤ 1 || throw(ArgumentError("gap_content must be in [0,1]"))
-    non_gap_cols = [j for j in 1:length(msa) if any(>(0.0), get_base_count(msa, j))]
+    L = length(msa)
+    bc = get_base_count(msa)
+    non_gap_cols = Int[]
+    @inbounds for j in 1:L
+        if bc[1, j] > 0.0 || bc[2, j] > 0.0 || bc[3, j] > 0.0 || bc[4, j] > 0.0
+            push!(non_gap_cols, j)
+        end
+    end
     if isempty(non_gap_cols)
         return msa[:, 1:0]
     end
     num_cols = length(non_gap_cols)
+    n = nseqs(msa)
+    row_oligos = [getsequence(msa, i) for i in 1:n]
+    row_strings = [String(o) for o in row_oligos]
     kept_rows = Int[]
-    for i in 1:nseqs(msa)
-        gap_count = sum(
-            (1 for j in non_gap_cols if getsequence(msa, i, j) == '-'),
-            init = 0,
-        )
-        prop = num_cols > 0 ? gap_count / num_cols : 0.0
+    @inbounds for i in 1:n
+        s = row_strings[i]
+        gap_count = 0
+        for j in non_gap_cols
+            s[j] == '-' && (gap_count += 1)
+        end
+        prop = gap_count / num_cols
         if prop <= gap_content
             push!(kept_rows, i)
         end
@@ -624,8 +676,12 @@ function dry_msa(msa::AbstractMSA; gap_content::Real = 1.0)
     end
     new_seqs = Vector{GappedOligo}(undef, length(kept_rows))
     for (k, row) in enumerate(kept_rows)
-        sub_str = join(getsequence(msa, row, j) for j in non_gap_cols)
-        new_seqs[k] = GappedOligo(sub_str, description(getsequence(msa, row)))
+        s = row_strings[row]
+        sub_chars = Vector{Char}(undef, num_cols)
+        @inbounds for (idx, j) in enumerate(non_gap_cols)
+            sub_chars[idx] = s[j]
+        end
+        new_seqs[k] = GappedOligo(String(sub_chars), description(row_oligos[row]))
     end
     return MSA(new_seqs; bootstrap = bval(msa), seed = root_seed)
 end
@@ -675,9 +731,10 @@ function nucleotide_diversity(
         end
     end
 
+    seqs = String[String(getsequence(msa, i)) for i in 1:n]
     total_diffs = Threads.Atomic{Float64}(0.0)
     Threads.@threads for (i, j) in pairs
-        d = _pairwise_distance(msa, i, j; ignore_gaps)
+        d = _pairwise_distance_strings(seqs[i], seqs[j], L; ignore_gaps)
         Threads.atomic_add!(total_diffs, d)
     end
 
@@ -697,17 +754,15 @@ Calculate pairwise distance between two sequences using probabilistic matching f
 # Returns
 - `Float64`: Normalized distance (0.0 to 1.0).
 """
-function _pairwise_distance(
-    msa::AbstractMSA,
-    i::Int,
-    j::Int;
+function _pairwise_distance_strings(
+    seq_i::AbstractString,
+    seq_j::AbstractString,
+    L::Int;
     ignore_gaps::Bool = true,
 )::Float64
-    seq_i = getsequence(msa, i)
-    seq_j = getsequence(msa, j)
     total_sites = 0
     diff_sum = 0.0
-    for k in 1:length(msa)
+    @inbounds for k in 1:L
         c_i = seq_i[k]
         c_j = seq_j[k]
         if c_i == '-' || c_j == '-'
@@ -723,10 +778,22 @@ function _pairwise_distance(
         # Probabilistic mismatch for IUPAC/degenerate
         probs_i = get(IUPAC_PROBS, c_i, (0.0, 0.0, 0.0, 0.0))
         probs_j = get(IUPAC_PROBS, c_j, (0.0, 0.0, 0.0, 0.0))
-        match_prob = sum(probs_i .* probs_j)
+        match_prob = probs_i[1] * probs_j[1] + probs_i[2] * probs_j[2] +
+                     probs_i[3] * probs_j[3] + probs_i[4] * probs_j[4]
         diff_sum += 1.0 - match_prob
     end
-    iszero(total_sites) ? 0.0 : diff_sum / total_sites
+    return iszero(total_sites) ? 0.0 : diff_sum / total_sites
+end
+
+function _pairwise_distance(
+    msa::AbstractMSA,
+    i::Int,
+    j::Int;
+    ignore_gaps::Bool = true,
+)::Float64
+    seq_i = String(getsequence(msa, i))
+    seq_j = String(getsequence(msa, j))
+    return _pairwise_distance_strings(seq_i, seq_j, length(msa); ignore_gaps)
 end
 
 include("show_msa.jl")

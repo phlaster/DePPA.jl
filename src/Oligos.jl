@@ -83,8 +83,14 @@ struct DegenOligo <: AbstractDegen
         seq = uppercase(seq)
         descr_str = string(descr)
 
-        n_deg = count(char -> char in DEGEN_BASES, seq)
-        n_unique = reduce(*, (IUPAC_COUNTS[char] for char in seq), init = BigInt(1))
+        n_deg = 0
+        n_unique = BigInt(1)
+        @inbounds for char in seq
+            if char in DEGEN_BASES
+                n_deg += 1
+                n_unique *= IUPAC_COUNTS[char]
+            end
+        end
 
         new(seq, n_deg, n_unique, descr_str)
     end
@@ -594,6 +600,23 @@ _base_oligo_type(::Type{OligoView{U}}) where {U} = _base_oligo_type(U)
 _base_oligo_type(::Type{T}) where {T <: AbstractOligo} = T # fallback
 
 """
+    _sample_nondegen_string(oligo::AbstractOligo) -> String
+
+Internal fast path returning a sampled non-degenerate sequence string while
+preserving the random draw order of [`sampleNondeg`](@ref).
+"""
+function _sample_nondegen_string(d::AbstractOligo)
+    (d isa Oligo || d isa OligoView{Oligo}) && return String(d)
+    isempty(d) && return ""
+    buffer = Vector{Char}(undef, length(d))
+    @inbounds for (i, c) in enumerate(d)
+        options = get(IUPAC_B2V, c, ('-',))
+        buffer[i] = rand(options)
+    end
+    return String(buffer)
+end
+
+"""
     sampleNondeg(oligo::AbstractOligo) -> AbstractOligo
 
 Return a randomly sampled non-degenerate sequence from the possible variants of the oligomer.
@@ -605,14 +628,10 @@ sampleNondeg(o::OligoView{Oligo}) = Oligo(o)
 function sampleNondeg(d::T) where {T <: AbstractOligo}
     OutType = _base_oligo_type(T)
     isempty(d) && return OutType()
-    buffer = Vector{Char}(undef, length(d))
-    @inbounds for (i, c) in enumerate(d)
-        options = get(IUPAC_B2V, c, ('-',))
-        buffer[i] = rand(options)
-    end
-    d = description(d)
-    descr = isempty(d) ? "Non-degen sample" : "Non-degen sample of $d"
-    return OutType(String(buffer), descr)
+    s = _sample_nondegen_string(d)
+    base_descr = description(d)
+    descr = isempty(base_descr) ? "Non-degen sample" : "Non-degen sample of $base_descr"
+    return OutType(s, descr)
 end
 
 """

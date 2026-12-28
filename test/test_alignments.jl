@@ -251,6 +251,12 @@ using Random
 
         @test_throws ArgumentError consensus_degen(msa, 1; slack = -0.1)
         @test_throws ArgumentError consensus_degen(msa, 1; slack = 1.0)
+
+        # All IUPAC ambiguity codes round-trip through the probabilistic mask path
+        for code in sort(collect(keys(DePPA.Oligos.IUPAC_B2V)))
+            msa_code = MSA([string(code), string(code)])
+            @test consensus_degen(msa_code, 1) == code
+        end
     end
 
     @testset "Dry MSA" begin
