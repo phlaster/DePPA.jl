@@ -57,9 +57,10 @@ during `construct_primers`.
 - `(forward, reverse)`: Convenience form accepting two adapter strings.
 
 # Details
-When global adapters are set, `construct_primers` will automatically concatenate them to 
-candidate primers, recalculate ΔG at the primer's mean Tm, and discard candidates where 
-the adapter worsens ΔG by more than `max_dg_drop`.
+When global adapters are set, `construct_primers` will automatically concatenate them to
+candidate primers, recalculate ΔG at `dg_temp` for both the consensus and the full
+adapter-containing sequence, and discard candidates where the adapter worsens ΔG by
+more than `max_dg_drop`.
 """
 function setAdapters!()::Nothing
     GLOBAL_ADAPTERS[] = nothing
@@ -183,7 +184,7 @@ field remains the raw consensus (without adapter); `description(primer)` and
 
 Thermodynamic fields keep their existing meaning: `tm` and `gc` are computed from
 the consensus, while `dg` is computed from the adapter + consensus when an adapter
-is present (at the consensus mean Tm), otherwise from the consensus alone.
+is present (at `dg_temp`), otherwise from the consensus alone.
 
 See also [`AbstractPrimer`](@ref), [`construct_primers`](@ref).
 """
@@ -273,8 +274,8 @@ end
 Construct a `Primer` object for a given interval in the MSA, calculating its thermodynamic properties.
 
 If global adapters are set via [`setAdapters!`](@ref), they are automatically prepended to the 5' end.
-The ΔG of the full sequence (adapter + primer) is calculated at the primer's mean Tm.
-If the adapter worsens ΔG by more than `max_dg_drop`, a warning is issued.
+Both the consensus ΔG and the full adapter + primer ΔG are calculated at `dg_temp`.
+If the adapter worsens ΔG by more than `max_dg_drop`, an `ArgumentError` is thrown.
 
 When an adapter is present, sequence-facing APIs (`String(primer)`, `length`,
 `isempty`, iteration/indexing, `convert(DegenOligo, primer)`, `nondegens(primer)`,
@@ -289,9 +290,9 @@ and `tm`/`gc` refer to the consensus while `dg` is the final value (including ad
 - `max_samples::Int=1000`: Number of samples for Monte Carlo estimation of Tm and ΔG.
 - `tm_conf_int=0.8`: Confidence interval for Tm.
 - `tm_conds=:pcr`: Thermodynamic conditions for Tm calculation.
-- `dg_temp=37.0`: Temperature for ΔG calculation (used for the primer without adapter).
+- `dg_temp=37.0`: Temperature for ΔG calculation (for both consensus and adapter-containing sequence).
 - `slack=0.0`: Minimum frequency threshold for including a base in the degenerate consensus.
-- `max_dg_drop::Real=1.0`: Threshold for warning if the adapter worsens ΔG significantly.
+- `max_dg_drop::Real=1.0`: Maximum allowed ΔG drop when an adapter is present; exceeding it throws `ArgumentError`.
 - `descr`: Description string for the primer.
 
 See also [`construct_primers`](@ref), [`consensus_degen`](@ref), [`setAdapters!`](@ref).
@@ -338,10 +339,10 @@ function Primer(
         adapter_to_add = is_forward ? adapter_pair.forward : adapter_pair.reverse
         full_oligo = adapter_to_add * underlying_oligo
 
-        final_dg = _ext_dg(full_oligo; max_samples=max_samples, temp=Tm.mean)
+        final_dg = _ext_dg(full_oligo; max_samples=max_samples, temp=dg_temp)
 
         if (final_dg - delta_G) < -max_dg_drop
-            @warn "Primer at $interval with adapter has a significant ΔG drop: $(round(final_dg - delta_G, digits = 2)) kcal/mol"
+            throw(ArgumentError("Primer at $interval with adapter has a ΔG drop of $(round(final_dg - delta_G, digits = 2)) kcal/mol exceeding max_dg_drop=$(max_dg_drop)"))
         end
     end
 
@@ -693,7 +694,7 @@ Construct a list of candidate primers (both forward and reverse) from an MSA bas
 - `max_samples::Integer=5000`: Number of samples for Monte Carlo estimation of Tm and ΔG.
 - `tm_conf_int::Real=0.2`: Confidence interval for Tm.
 - `tm_conds=:pcr`: Thermodynamic conditions for Tm calculation.
-- `dg_temp::Real=mean(tm_range)`: Temperature for ΔG calculation.
+- `dg_temp::Real=mean(tm_range)`: Temperature for ΔG calculation (for both consensus and adapter-containing sequence).
 - `offtarget_reject_threshold::Real=0.75`: Maximum allowed average match probability for off-target binding **in the original MSA**. If a candidate primer matches another region in the MSA (outside its target interval) with an average probability greater than or equal to this threshold, it is discarded. Checks both forward and reverse complement orientations. This threshold does **not** apply to `negative_msa` alignments — each of those carries its own individual threshold.
 - `adapter_pair`: Optional [`PrimerAdapters`](@ref) from `GLOBAL_ADAPTERS[]`.
 - `max_dg_drop::Real=1.0`: Maximum allowed ΔG drop when adapter is appended.
@@ -973,7 +974,7 @@ function construct_primers(
             adapter_to_add = is_forward ? adapter_pair.forward : adapter_pair.reverse
             full_oligo = adapter_to_add * cons
 
-            final_dg = _ext_dg(full_oligo; max_samples=max_samples, temp=Tm.mean)
+            final_dg = _ext_dg(full_oligo; max_samples=max_samples, temp=dg_temp)
 
             if (final_dg - dg_val) < -max_dg_drop
                 return nothing

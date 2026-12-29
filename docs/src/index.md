@@ -137,7 +137,7 @@ Tm: 56.4±0.6 °C
 
 ### Designing Primers with Adapters
 
-You can automatically append 5' adapters (e.g., for multiplexing or sequencing platforms) to your primers using `setAdapters!`. Once set, `construct_primers` will automatically append them, recalculate $\Delta G$ at the primer's mean $T_m$, and discard candidates where the adapter worsens $\Delta G$ by more than `max_dg_drop` (default: 1.0 kcal/mol).
+You can automatically append 5' adapters (e.g., for multiplexing or sequencing platforms) to your primers using `setAdapters!`. Once set, `construct_primers` will automatically append them, recalculate $\Delta G$ at `dg_temp` for both the consensus and the full adapter-containing sequence, and discard candidates where the adapter worsens $\Delta G$ by more than `max_dg_drop` (default: 1.0 kcal/mol).
 
 ```julia
 julia> setAdapters!("TACGGGC", "GAACGAT"); # Set some adapters for the toy example

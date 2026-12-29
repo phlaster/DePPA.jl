@@ -108,7 +108,7 @@ end
         @test iszero(length(p_empty))
 
         # Adapter-bearing primer views and conversions
-        p_adapter = Primer(msa, 1:8; adapter_pair = PrimerAdapters("GGG", "CCC"))
+        p_adapter = Primer(msa, 1:8; adapter_pair = PrimerAdapters("GGG", "CCC"), max_dg_drop = Inf)
         @test p_adapter.adapter == Oligo("GGG")
         @test String(p_adapter) == "GGGACGTACGT"
         @test String(p_adapter) == String(p_adapter.adapter) * String(p_adapter.consensus)
@@ -323,8 +323,8 @@ end
         # Global adapters are picked up by default Primer construction
         msa_v = MSA(["AACCGTTA", "AACCGTTA"])
         setAdapters!("AAA", "TTT")
-        p_fwd = Primer(msa_v, 1:8)
-        p_rev = Primer(msa_v, 1:8; is_forward = false)
+        p_fwd = Primer(msa_v, 1:8; max_dg_drop = Inf)
+        p_rev = Primer(msa_v, 1:8; is_forward = false, max_dg_drop = Inf)
         @test String(p_fwd) == "AAAAACCGTTA"
         @test String(p_rev) == "TTTTAACGGTT"
         @test p_fwd.adapter == Oligo("AAA", "Custom Fwd Adapter")
@@ -343,9 +343,15 @@ end
         @test String(p1) == "ACGTACGT"
 
         # 2. Constructor with explicit adapter_pair
-        p2 = Primer(msa, 1:8; adapter_pair = PrimerAdapters("GGG", "CCC"))
+        p2 = Primer(msa, 1:8; adapter_pair = PrimerAdapters("GGG", "CCC"), max_dg_drop = Inf)
         @test p2.adapter == Oligo("GGG")
         @test String(p2) == "GGGACGTACGT" # Check that adapter was added to the 5' end
+
+        # Adapter ΔG is computed at dg_temp for both consensus and full sequence
+        adp = PrimerAdapters("GGG", "CCC")
+        p_adp = Primer(msa, 1:8; adapter_pair = adp, dg_temp = 50.0, max_dg_drop = Inf)
+        @test p_adp.dg == SeqFold.dg("GGGACGTACGT"; temp = 50.0, molecule = :dna)
+        @test_throws ArgumentError Primer(msa, 1:8; adapter_pair = adp, dg_temp = 50.0, max_dg_drop = -100.0)
 
         # 3. Constructor with custom description (descr)
         p3 = Primer(msa, 1:8; descr = "MyCustomPrimer")
