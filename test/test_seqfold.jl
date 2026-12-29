@@ -142,10 +142,28 @@ Random.seed!(42)
         tm_self = SeqFold.tm(Oligo("ACGTACGT"))
         @test tm_self.mean >= 0.0
 
+        # Degenerate self-complementary Tm: each variant pairs with its own complement
+        deg_self = DegenOligo("AR")
+        self_variants = [String(o) for o in nondegens(deg_self)]
+        self_complements = [String(SeqFold.complement(o)) for o in nondegens(deg_self)]
+        @test self_variants == ["AA", "AG"]
+        @test self_complements == ["TT", "TC"]
+        expected_self_tm = SeqFold.tm_batch(
+            self_variants, self_complements; conditions=:pcr
+        )
+        observed_self_tm = SeqFold.tm(deg_self; conditions=:pcr)
+        @test observed_self_tm.mean == round(sum(expected_self_tm) / length(expected_self_tm), digits=1)
+        @test observed_self_tm.min <= observed_self_tm.conf[1] <= observed_self_tm.conf[2] <= observed_self_tm.max
+        @test observed_self_tm.min ≈ minimum(expected_self_tm)
+        @test observed_self_tm.max ≈ maximum(expected_self_tm)
+
         # Sampling path
         deg_large = DegenOligo("NNNNNNNN", "test_large")
         tm_samp = SeqFold.tm(deg_large, deg_large, max_samples = 10)
         @test tm_samp.mean isa Float64
+        tm_self_samp = SeqFold.tm(deg_large; max_samples = 10)
+        @test tm_self_samp.mean isa Float64
+        @test tm_self_samp.min <= tm_self_samp.max
     end
 
     @testset "Removed legacy cache API" begin

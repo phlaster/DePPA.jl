@@ -1,18 +1,18 @@
-PCR amplicon for 66 seq. MSA: 550:739 (190bp)
-                                                     >______190bp______<       
+PCR amplicon for 66 seq. MSA: 554:743 (190bp)
+                                                      >______190bp______<      
 |==========================================================================768|
-Forward: GCGANYTVATCGARATCCGCG at 550:570 (Degenerate c…)
-Reverse: CSYGCATGAAATARAGYCCSTCC at 717:739 (Reverse comp…)
-Tm: 54.2±0.7 °C
-PCR amplicon for 66 seq. MSA: 549:738 (190bp)
-                                                     >______190bp______<       
+Forward: NYTVATCGARATCCGCG at 554:570 (Degenerate c…)
+Reverse: TCSACSYGCATGAAATA at 727:743 (Reverse comp…)
+Tm: 56.2±1.1 °C
+PCR amplicon for 66 seq. MSA: 555:744 (190bp)
+                                                      >______190bp______<      
 |==========================================================================768|
-Forward: GGCGANYTVATCGARATCCGC at 549:569 (Degenerate c…)
-Reverse: SYGCATGAAATARAGYCCSTCCG at 716:738 (Reverse comp…)
-Tm: 55.1±0.5 °C
-PCR amplicon for 66 seq. MSA: 549:738 (190bp)
-                                                     >______190bp______<       
+Forward: YTVATCGARATCCGCGC at 555:571 (Degenerate c…)
+Reverse: RTCSACSYGCATGAAATA at 727:744 (Reverse comp…)
+Tm: 57.7±1.5 °C
+PCR amplicon for 66 seq. MSA: 555:744 (190bp)
+                                                      >______190bp______<      
 |==========================================================================768|
-Forward: GGCGANYTVATCGARATCCGCG at 549:570 (Degenerate c…)
-Reverse: SYGCATGAAATARAGYCCSTCCG at 716:738 (Reverse comp…)
-Tm: 56.9±1.3 °C
+Forward: YTVATCGARATCCGCGC at 555:571 (Degenerate c…)
+Reverse: RTCSACSYGCATGAAAT at 728:744 (Reverse comp…)
+Tm: 57.8±1.4 °C

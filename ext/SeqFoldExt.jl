@@ -218,18 +218,79 @@ end
 
 Calculate the melting temperature (Tm, °C) for the self-complementary duplex formation of an [`AbstractOligo`](@ref).
 
-Matches the sequence with its exact complement. See [`SeqFold.tm`](@ref) for details on arguments and return values.
+Matches each non-degenerate variant with its own exact complement (correlated variant pairs),
+not all pairwise combinations of variants and complements. See [`SeqFold.tm`](@ref) for details on arguments and return values.
 
 See also [`SeqFold.tm`](@ref), [`SeqFold.complement`](@ref).
 """
-SeqFold.tm(
+function SeqFold.tm(
     oligo::AbstractOligo;
-    
+
     conditions=:pcr,
     conf_int::Real=0.9,
     max_samples::Int=1000,
     kwargs...
-) = SeqFold.tm(oligo, SeqFold.complement(oligo); conditions=conditions, conf_int=conf_int, max_samples=max_samples, kwargs...)
+)
+    hasgaps(oligo) && error("Melting temperature calculation not supported for gapped sequences")
+    !(0 < conf_int <= 1) && throw(ArgumentError("conf_int must be in range (0, 1]"))
+    max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
+
+    total_variants = n_unique_oligos(oligo)
+    if total_variants == 1
+        mean_Tm = SeqFold.tm(
+            String(oligo), String(SeqFold.complement(oligo));
+            conditions=conditions, kwargs...
+        )
+        return (
+            mean = mean_Tm,
+            conf = (mean_Tm, mean_Tm),
+            min = mean_Tm,
+            max = mean_Tm
+        )
+    end
+
+    N::Int = Int(min(total_variants, max_samples))
+    seqs = String[]
+    complements = String[]
+    sizehint!(seqs, N + 2)
+    sizehint!(complements, N + 2)
+    if total_variants > max_samples
+        for _ in 1:N
+            v = Oligos._sample_nondegen_string(oligo)
+            push!(seqs, v)
+            push!(complements, String(SeqFold.complement(v)))
+        end
+        min_v = String(sample_min_gc(oligo))
+        max_v = String(sample_max_gc(oligo))
+        push!(seqs, min_v, max_v)
+        push!(complements, String(SeqFold.complement(min_v)), String(SeqFold.complement(max_v)))
+        vals = SeqFold.tm_batch(seqs, complements; conditions=conditions, kwargs...)
+        T = vals[1:N]
+        Tm_min_sample, Tm_max_sample = extrema(T)
+        Tm_min = min(vals[N + 1], Tm_min_sample)
+        Tm_max = max(vals[N + 2], Tm_max_sample)
+    else
+        for o in nondegens(oligo)
+            v = String(o)
+            push!(seqs, v)
+            push!(complements, String(SeqFold.complement(o)))
+        end
+        T = SeqFold.tm_batch(seqs, complements; conditions=conditions, kwargs...)
+        Tm_min, Tm_max = extrema(T)
+    end
+
+    mean_Tm = mean(T)
+    alpha = (1 - conf_int) / 2
+    low = quantile(T, alpha)
+    high = quantile(T, 1 - alpha)
+
+    return (
+        mean = round(mean_Tm, digits=1),
+        conf = (round(low, digits=1), round(high, digits=1)),
+        min = Tm_min,
+        max = Tm_max
+    )
+end
 
 """
     SeqFold.dot_bracket(oligo::AbstractOligo, folded::SeqFold.FoldResult) -> String
