@@ -19,6 +19,13 @@ using ..Alignments
 using ProgressMeter
 using Statistics
 
+"""
+    PrimerAdapters(forward, reverse)
+
+Forward and reverse 5' adapter sequences for [`setAdapters!`](@ref) and
+[`construct_primers`](@ref). String arguments are converted to `Oligo` adapters
+with the standard custom-adapter descriptions; `Oligo` arguments are stored as-is.
+"""
 struct PrimerAdapters
     forward::Oligo
     reverse::Oligo
