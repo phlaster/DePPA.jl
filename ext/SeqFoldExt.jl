@@ -341,6 +341,11 @@ Calculate the expected proportion of the oligomer population that remains unfold
 For degenerate oligomers, calculate the unfolded fraction by sampling or enumerating all unique
 non-degenerate variants and averaging their individual unfolded probabilities based on their ΔG.
 
+This is a two-state approximation based on the minimum-free-energy (MFE) folding model returned
+by [`SeqFold.dg`](@ref), not a full partition-function equilibrium probability. Non-empty
+sequences shorter than 5 nt cannot form a hairpin in the SeqFold model and return `1.0`
+(all population unfolded); the empty sequence returns `NaN`.
+
 # Arguments
 - `oligo::AbstractOligo`: The oligomer to evaluate.
 - `temp::Real`: The temperature (°C) at which to evaluate the folding equilibrium.
@@ -355,6 +360,7 @@ function Oligos.unfolded_proportion(oligo; temp, max_samples)
     hasgaps(oligo) && error("Folding not supported for gapped sequences")
     isempty(oligo) && return NaN
     max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
+    length(oligo) < 5 && return 1.0
     total_variants = n_unique_oligos(oligo)
     T_K::Float64 = temp + 273.15
     R = 1.9872e-3

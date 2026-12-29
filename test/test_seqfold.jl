@@ -196,6 +196,13 @@ Random.seed!(42)
             max_samples = 10,
         )
 
+        # Sequences shorter than 5 nt cannot form a hairpin: no folded population
+        for n in 1:4
+            @test Oligos.unfolded_proportion(Oligo("A"^n), temp = 37.0, max_samples = 10) == 1.0
+            @test Oligos.unfolded_proportion(DegenOligo("N"^n), temp = 37.0, max_samples = 10) == 1.0
+        end
+        @test 0.0 <= Oligos.unfolded_proportion(Oligo("ACGTA"), temp = 37.0, max_samples = 10) <= 1.0
+
         # Single variant
         p1 = Oligos.unfolded_proportion(Oligo("ACGTACGT"), temp = 37.0, max_samples = 10)
         @test 0.0 <= p1 <= 1.0
