@@ -40,8 +40,8 @@ Primer distribution for 5 seq MSA (L=86): 94 primers
     │                           ▔▔▔▔▔▔▔▔▔            ▔█████████████████▀▔              
     │                                                 ▔▔▔▀███████████▀▔                
 32  ┤                                                     ▔▔▔▔▔▔▔▔▔▔▔                  
-      1                                                                              86</code></pre><h3 id="Pairing"><a class="docs-heading-anchor" href="#Pairing">Pairing</a><a id="Pairing-1"></a><a class="docs-heading-anchor-permalink" href="#Pairing" title="Permalink"></a></h3><p>We pair the generated primers using <code>best_pairs</code>, which takes a single vector of mixed forward and reverse primers, matches them based on the desired amplicon length and <span>$T_m$</span> compatibility, and can sort the results using the <code>sortby</code> keyword.</p><pre><code class="language-julia hljs">julia&gt; primer_pairs = best_pairs(primers; amplicon_len=40:50, sortby=:startpos)
-97 PCR primer pairs for 5 seq. MSA:
+      1                                                                              86</code></pre><h3 id="Pairing"><a class="docs-heading-anchor" href="#Pairing">Pairing</a><a id="Pairing-1"></a><a class="docs-heading-anchor-permalink" href="#Pairing" title="Permalink"></a></h3><p>We pair the generated primers using <code>best_pairs</code>, which takes a single vector of mixed forward and reverse primers, matches them based on the desired amplicon length and <span>$T_m$</span> compatibility, and can sort the results using the <code>sortby</code> keyword.</p><pre><code class="language-julia hljs">julia&gt; amplicons = best_pairs(primers; amplicon_len=40:50, sortby=:startpos)
+97 PCR amplicons for 5 seq. MSA:
      |==============================================================86|   Tm °C
 [ 1]    &gt;-------------46bp--------------&lt;                              56.2±1.9
 [ 2]    &gt;--------------48bp---------------&lt;                            57.4±0.7
@@ -55,21 +55,21 @@ Primer distribution for 5 seq MSA (L=86): 94 primers
 [94]                       &gt;--------------48bp---------------&lt;         57.4±0.4
 [95]                       &gt;--------------49bp---------------&lt;         55.9±1.1
 [96]                       &gt;--------------49bp---------------&lt;         57.6±0.6
-[97]                       &gt;---------------50bp---------------&lt;        56.3±0.7</code></pre><h3 id="Renaming"><a class="docs-heading-anchor" href="#Renaming">Renaming</a><a id="Renaming-1"></a><a class="docs-heading-anchor-permalink" href="#Renaming" title="Permalink"></a></h3><p>Before exporting, you can rename the primer pairs using <code>reannotated</code>. Let&#39;s select two distinct pairs:</p><pre><code class="language-julia hljs">julia&gt; a1 = reannotated(primer_pairs[6], &quot;AMPL_1&quot;)
-PCR primer pair for 5 seq. MSA, amplicon: 6:49 (44bp)
+[97]                       &gt;---------------50bp---------------&lt;        56.3±0.7</code></pre><h3 id="Renaming"><a class="docs-heading-anchor" href="#Renaming">Renaming</a><a id="Renaming-1"></a><a class="docs-heading-anchor-permalink" href="#Renaming" title="Permalink"></a></h3><p>Before exporting, you can rename the amplicons using <code>reannotated</code>. Let&#39;s select two distinct amplicons:</p><pre><code class="language-julia hljs">julia&gt; a1 = reannotated(amplicons[6], &quot;AMPL_1&quot;)
+PCR amplicon for 5 seq. MSA: 6:49 (44bp)
       &gt;________________44bp_________________&lt;                                     
 |==============================================================================86|
 Forward: GYAAYGAGCGKCAGACYGAC at 6:25 (AMPL_1)
 Reverse: SGCTTCRGCSAGGTCKARTTC at 29:49 (AMPL_1)
 Tm: 55.2±0.9 °C
 
-julia&gt; a2 = reannotated(primer_pairs[92], &quot;AMPL_2&quot;)
-PCR primer pair for 5 seq. MSA, amplicon: 30:76 (47bp)
+julia&gt; a2 = reannotated(amplicons[92], &quot;AMPL_2&quot;)
+PCR amplicon for 5 seq. MSA: 30:76 (47bp)
                            &gt;__________________47bp___________________&lt;            
 |==============================================================================86|
 Forward: AAYTMGACCTSGCYGAAGCSCTG at 30:52 (AMPL_2)
 Reverse: GAGCTTVGAATTGAGYTTGGC at 56:76 (AMPL_2)
-Tm: 56.4±0.6 °C</code></pre><h3 id="Designing-Primers-with-Adapters"><a class="docs-heading-anchor" href="#Designing-Primers-with-Adapters">Designing Primers with Adapters</a><a id="Designing-Primers-with-Adapters-1"></a><a class="docs-heading-anchor-permalink" href="#Designing-Primers-with-Adapters" title="Permalink"></a></h3><p>You can automatically append 5&#39; adapters (e.g., for multiplexing or sequencing platforms) to your primers using <code>setAdapters!</code>. Once set, <code>construct_primers</code> will automatically append them, recalculate <span>$\Delta G$</span> at the primer&#39;s mean <span>$T_m$</span>, and discard candidates where the adapter worsens <span>$\Delta G$</span> by more than <code>max_dg_drop</code> (default: 1.0 kcal/mol).</p><pre><code class="language-julia hljs">julia&gt; setAdapters!(&quot;TACGGGC&quot; =&gt; &quot;GAACGAT&quot;); # Set some adapters for the toy example
+Tm: 56.4±0.6 °C</code></pre><h3 id="Designing-Primers-with-Adapters"><a class="docs-heading-anchor" href="#Designing-Primers-with-Adapters">Designing Primers with Adapters</a><a id="Designing-Primers-with-Adapters-1"></a><a class="docs-heading-anchor-permalink" href="#Designing-Primers-with-Adapters" title="Permalink"></a></h3><p>You can automatically append 5&#39; adapters (e.g., for multiplexing or sequencing platforms) to your primers using <code>setAdapters!</code>. Once set, <code>construct_primers</code> will automatically append them, recalculate <span>$\Delta G$</span> at the primer&#39;s mean <span>$T_m$</span>, and discard candidates where the adapter worsens <span>$\Delta G$</span> by more than <code>max_dg_drop</code> (default: 1.0 kcal/mol).</p><pre><code class="language-julia hljs">julia&gt; setAdapters!(&quot;TACGGGC&quot;, &quot;GAACGAT&quot;); # Set some adapters for the toy example
 
 julia&gt; adp_primers = construct_primers(alignment)
 Primer distribution for 5 seq MSA (L=86): 53 primers
@@ -86,8 +86,8 @@ Primer distribution for 5 seq MSA (L=86): 53 primers
 27  ┤                                                    ▔██████████▀▔▔                
       1                                                                              86
 
-julia&gt; setAdapters!(); # to reset or pass `adapter_pair=nothing` kwarg to `construct_primers`</code></pre><p>Now we pair the generated primers with adapters:</p><pre><code class="language-julia hljs">julia&gt; adp_pairs = best_pairs(adp_primers; amplicon_len=40:50, sortby=:startpos)
-16 PCR primer pairs for 5 seq. MSA:
+julia&gt; setAdapters!(); # to reset or pass `adapter_pair=nothing` kwarg to `construct_primers`</code></pre><p>Now we assemble the generated primers into amplicons with adapters:</p><pre><code class="language-julia hljs">julia&gt; adp_amplicons = best_pairs(adp_primers; amplicon_len=40:50, sortby=:startpos)
+16 PCR amplicons for 5 seq. MSA:
      |===================================================================86|   Tm °C
 [ 1]      &gt;--------------44bp--------------&lt;                                55.2±0.9
 [ 2]      &gt;---------------46bp---------------&lt;                              56.4±0.3
@@ -101,26 +101,26 @@ julia&gt; setAdapters!(); # to reset or pass `adapter_pair=nothing` kwarg to `co
 [15]                     &gt;---------------48bp----------------&lt;              55.9±2.0
 [16]                     &gt;----------------49bp----------------&lt;             55.6±1.7
 
-julia&gt; a1a = reannotated(adp_pairs[1], &quot;AMPL_1_ADP&quot;)
-PCR primer pair for 5 seq. MSA, amplicon: 6:49 (44bp)
+julia&gt; a1a = reannotated(adp_amplicons[1], &quot;AMPL_1_ADP&quot;)
+PCR amplicon for 5 seq. MSA: 6:49 (44bp)
       &gt;__________________44bp__________________&lt;                                       
 |===================================================================================86|
 Forward: [TACGGGC]GYAAYGAGCGKCAGACYGAC at 6:25 (AMPL_1_ADP)
 Reverse: [GAACGAT]SGCTTCRGCSAGGTCKARTTC at 29:49 (AMPL_1_ADP)
-Tm: 55.2±0.9 °C</code></pre><h3 id="Specificity-Check"><a class="docs-heading-anchor" href="#Specificity-Check">Specificity Check</a><a id="Specificity-Check-1"></a><a class="docs-heading-anchor-permalink" href="#Specificity-Check" title="Permalink"></a></h3><p>To manually ensure a primer doesn&#39;t bind elsewhere, you can use <code>miniblast</code>. It performs a fast, probabilistic sliding-window search for high-probability matches of a query sequence within the target MSA, evaluating both forward and reverse complement orientations. Note that <code>miniblast</code> automatically queries the core primer sequence (ignoring the adapter).</p><pre><code class="language-julia hljs">julia&gt; # Let&#39;s check the binding sites of the first pair&#39;s forward primer
-julia&gt; miniblast(alignment, a1a.first, 0.45)
-5-element Vector{MiniBlastHit}:
- MiniBlastHit(6:25, :forward, 0.9)
- MiniBlastHit(62:81, :reverse, 0.5349999999999999)
- MiniBlastHit(18:37, :forward, 0.49000000000000005)
- MiniBlastHit(15:34, :reverse, 0.475)
- MiniBlastHit(10:29, :forward, 0.47000000000000003)
+Tm: 55.2±0.9 °C</code></pre><h3 id="Specificity-Check"><a class="docs-heading-anchor" href="#Specificity-Check">Specificity Check</a><a id="Specificity-Check-1"></a><a class="docs-heading-anchor-permalink" href="#Specificity-Check" title="Permalink"></a></h3><p>To manually ensure a primer doesn&#39;t bind elsewhere, you can use <code>pseudoblast</code>. It performs a fast, probabilistic sliding-window search for high-probability matches of a query sequence within the target MSA, evaluating both forward and reverse complement orientations. Note that <code>pseudoblast</code> automatically queries the core primer sequence (ignoring the adapter).</p><pre><code class="language-julia hljs">julia&gt; # Let&#39;s check the binding sites of the first pair&#39;s forward primer
+julia&gt; pseudoblast(alignment, a1a.forward, 0.45)
+5-element Vector{PseudoBlastHit}:
+ PseudoBlastHit(6:25, :forward, 0.9)
+ PseudoBlastHit(62:81, :reverse, 0.5349999999999999)
+ PseudoBlastHit(18:37, :forward, 0.49000000000000005)
+ PseudoBlastHit(15:34, :reverse, 0.475)
+ PseudoBlastHit(10:29, :forward, 0.47000000000000003)
 
 julia&gt; # We can also search for a short conserved motif manually
-julia&gt; miniblast(alignment, &quot;CAT&quot;, 0.7)
-11-element Vector{MiniBlastHit}:
- MiniBlastHit(76:78, :forward, 1.0)
- MiniBlastHit(9:11, :reverse, 0.7333333333333334)</code></pre><h3 id="Exporting"><a class="docs-heading-anchor" href="#Exporting">Exporting</a><a id="Exporting-1"></a><a class="docs-heading-anchor-permalink" href="#Exporting" title="Permalink"></a></h3><p>Finally, you can easily export your designed primers for ordering:</p><pre><code class="language-julia hljs">julia&gt; export_evrogen(stdout, [a1, a1a, a2], scale=0.02)
+julia&gt; pseudoblast(alignment, &quot;CAT&quot;, 0.7)
+11-element Vector{PseudoBlastHit}:
+ PseudoBlastHit(76:78, :forward, 1.0)
+ PseudoBlastHit(9:11, :reverse, 0.7333333333333334)</code></pre><h3 id="Exporting"><a class="docs-heading-anchor" href="#Exporting">Exporting</a><a id="Exporting-1"></a><a class="docs-heading-anchor-permalink" href="#Exporting" title="Permalink"></a></h3><p>Finally, you can easily export your designed primers for ordering:</p><pre><code class="language-julia hljs">julia&gt; export_evrogen(stdout, [a1, a1a, a2], scale=0.02)
 AMPL_1_F_6; GYAAYGAGCGKCAGACYGAC; 0.02
 AMPL_1_R_49; SGCTTCRGCSAGGTCKARTTC; 0.02
 AMPL_1_ADP_F_6; TACGGGCGYAAYGAGCGKCAGACYGAC; 0.02
@@ -129,4 +129,4 @@ AMPL_2_F_30; AAYTMGACCTSGCYGAAGCSCTG; 0.02
 AMPL_2_R_76; GAGCTTVGAATTGAGYTTGGC; 0.02
 
 julia&gt; export_evrogen(&quot;primers.txt&quot;, [a1, a1a, a2])
-&quot;primers.txt&quot;</code></pre></article><nav class="docs-footer"><a class="docs-footer-nextpage" href="api/">API Reference »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 15 December 2026 06:25">Tuesday 15 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+&quot;primers.txt&quot;</code></pre></article><nav class="docs-footer"><a class="docs-footer-nextpage" href="api/">API Reference »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 29 December 2026 08:31">Tuesday 29 December 2026</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
