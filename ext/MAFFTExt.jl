@@ -1,14 +1,12 @@
 module MAFFTExt
 
 using MAFFT_jll
-using FastaIO
 
 import DePPA.Alignments: _align!
+import DePPA.Utils: _write_fasta_records, _read_fasta_string
 
 function _align!(fasta_content::Vector{NTuple{2, String}})
-    buffer = IOBuffer()
-    writefasta(buffer, fasta_content; check_description=false)
-    frombuffer = take!(buffer)
+    frombuffer = _write_fasta_records(fasta_content)
 
     proc = open(`$(MAFFT_jll.mafft()) --quiet -`, "r+")
     # proc = open(pipeline(`$(MAFFT_jll.mafft()) -`, stderr=devnull), "r+")
@@ -16,7 +14,7 @@ function _align!(fasta_content::Vector{NTuple{2, String}})
     close(proc.in)
     aligned_output = read(proc, String)
 
-    fasta_content .= readfasta(IOBuffer(aligned_output))
+    fasta_content .= _read_fasta_string(aligned_output)
     return
 end
 

@@ -1,7 +1,6 @@
 module BLASTExt
 
 using NCBIBlast
-using FastaIO
 
 using DePPA.Alignments
 using DePPA.Oligos  

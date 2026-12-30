@@ -3,8 +3,7 @@ module Alignments
 using ..Utils
 
 using ..Oligos
-import ..Utils: _progress_bar, _progress_next!
-using FastaIO
+import ..Utils: _progress_bar, _progress_next!, _read_fasta_file
 using Random
 
 export AbstractMSA, MSA, MSAView
@@ -189,7 +188,9 @@ end
 """
     MSA(predicate::Function, fasta::AbstractString; mafft::Bool=false, bootstrap::Int=0, seed=nothing)
 
-Construct an MSA from a FASTA file.
+Construct an MSA from a FASTA file. Reading FASTA files requires the optional
+`FastaIO` package to be loaded (`using FastaIO`); construction from strings or
+oligomers does not.
 
 # Arguments
 - `predicate::Function`: A `::Bool`-output filtering function that is applied to sequence descriptions.
@@ -206,13 +207,11 @@ function MSA(
     seed = nothing,
 )
     fasta_content = Tuple{String, String}[]
-    FastaReader(fasta) do fr
-        counter = 0
-        for (desc, seq) in fr
-            predicate(desc) ? (counter += 1) : continue
-            desc_final = isempty(desc) ? "seq$counter" : desc
-            push!(fasta_content, (desc_final, seq))
-        end
+    counter = 0
+    for (desc, seq) in _read_fasta_file(fasta)
+        predicate(desc) ? (counter += 1) : continue
+        desc_final = isempty(desc) ? "seq$counter" : desc
+        push!(fasta_content, (desc_final, seq))
     end
 
     allowed_chars = mafft ? (NON_DEGEN_BASES..., 'N') : (NON_DEGEN_BASES..., '-', 'N')
@@ -236,7 +235,9 @@ end
 """
     MSA(fasta::AbstractString; kwargs...)
 
-Construct an `MSA` from a FASTA file, including all sequences.
+Construct an `MSA` from a FASTA file, including all sequences. Requires the
+optional `FastaIO` package to be loaded (`using FastaIO`); construction from
+strings or oligomers does not.
 
 # Arguments
 - `fasta::AbstractString`: Path to the FASTA file.

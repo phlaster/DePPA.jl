@@ -26,14 +26,20 @@ For alignment and thermodynamic calculations, you also need to load the optional
 ```julia
 Pkg.add("MAFFT_jll") # in-place multiple sequence alignment engine
 Pkg.add("SeqFold")   # thermodynamic calculations for primer design
+Pkg.add("FastaIO")   # FASTA file I/O
 
-using DePPA.Alignments, DePPA.Primers, MAFFT_jll, SeqFold
+using DePPA.Alignments, DePPA.Primers, MAFFT_jll, SeqFold, FastaIO
 ```
 
 `ProgressMeter` is an optional weak dependency: install it and load it with
 `using ProgressMeter` to enable progress bars for primer construction and
 bootstrap calculations. Without it, the same computations run without progress
 bars.
+
+`FastaIO` is also an optional weak dependency: install and load it with
+`using FastaIO` to read FASTA files via `MSA(path)`. Constructing an `MSA` from
+strings or oligomers works without it; alignment from a FASTA file with
+`MAFFT_jll` also requires `FastaIO`.
 
 ## Quick Start
 

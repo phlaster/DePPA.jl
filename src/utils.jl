@@ -168,4 +168,30 @@ end
 
 _progress_next!(::Any) = nothing
 
+function _fastaio_error(operation::AbstractString)
+    error(
+        "FASTA $(operation) requires the FastaIO library to be loaded.\n" *
+        "In order to work with FASTA files, please `]add FastaIO` to your project\n" *
+        "and load it with `using FastaIO`.",
+    )
+end
+
+function _read_fasta_file(fasta::AbstractString)
+    ext = Base.get_extension(parentmodule(@__MODULE__), :FastaIOExt)
+    ext === nothing && _fastaio_error("reading")
+    return ext.read_fasta_file(fasta)
+end
+
+function _read_fasta_string(text::AbstractString)
+    ext = Base.get_extension(parentmodule(@__MODULE__), :FastaIOExt)
+    ext === nothing && _fastaio_error("reading")
+    return ext.read_fasta_string(text)
+end
+
+function _write_fasta_records(records::AbstractVector{<:NTuple{2,AbstractString}})
+    ext = Base.get_extension(parentmodule(@__MODULE__), :FastaIOExt)
+    ext === nothing && _fastaio_error("writing")
+    return ext.write_fasta_records(records)
+end
+
 end # utils

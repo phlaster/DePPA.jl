@@ -1,6 +1,7 @@
 using Test
 using DePPA.Alignments
 using DePPA.Oligos
+using FastaIO
 using Random
 
 @testset "Alignments Tests" begin

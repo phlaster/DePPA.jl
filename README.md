@@ -90,12 +90,15 @@ While several tools exist for PCR primer design, they fundamentally differ in th
 > **`MAFFT_jll` is used for automatic alignment, and `SeqFold` serves as the backend for nearest-neighbor thermodynamic calculations.**
 >
 > `ProgressMeter` is optional: load `using ProgressMeter` to enable progress bars for primer construction and bootstrap calculations; without it the same computations run without progress bars.
+>
+> `FastaIO` is optional: load `using FastaIO` to read FASTA files with `MSA(path)`; constructing an `MSA` from strings or oligomers works without it. `MAFFT_jll` alignment from a FASTA file also requires `FastaIO`.
 
 ```julia
 julia> using Pkg
 julia> Pkg.add("DePPA.jl")
+julia> Pkg.add(["SeqFold", "MAFFT_jll", "FastaIO"]) # optional extensions / FASTA I/O
 julia> using DePPA.Alignments, DePPA.Primers, DePPA.Oligos
-julia> using SeqFold, MAFFT_jll
+julia> using SeqFold, MAFFT_jll, FastaIO
 
 # Optional: set the REPL visualization style (:bw, :polymorf, or :allcolors)
 julia> setMSAShowStyle!(:bw);

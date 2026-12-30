@@ -1,4 +1,4 @@
-using DePPA.Alignments, DePPA.Primers, MAFFT_jll, SeqFold, Random
+using DePPA.Alignments, DePPA.Primers, MAFFT_jll, SeqFold, FastaIO, Random
 
 Random.seed!(123)
 
