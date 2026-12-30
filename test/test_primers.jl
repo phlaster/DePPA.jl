@@ -210,6 +210,9 @@ end
         @test_throws ArgumentError construct_primers(msa; dg_temp = Inf)
         @test_throws ArgumentError construct_primers(msa; dg_temp = 200.0)
         @test_throws ArgumentError construct_primers(msa; dg_temp = -60.0)
+        @test_throws ArgumentError construct_primers(msa; dg_conds = :pcr, dg_salt = 100.0)
+        @test_throws ArgumentError construct_primers(msa; dg_salt = 10.0)
+        @test_throws ArgumentError construct_primers(msa; dg_salt = NaN)
 
         seq1 = "GATCTGTAATGAGCGGCAGACCGACCGCGAATTAGACCTCGCCGAAGCCCTGGCCGCCAAGCTCAATTCGAAGCTCATTCAC----"
         seq2 = "CATTTGCAACGAGCGTCAGACCGACCGCGAACTCGACCTGGCCGAAGCGCTGGCTGCCAAACTCAATTCTAAGCTCATC-------"
@@ -226,6 +229,33 @@ end
 
         primers_strict = construct_primers(msa_1; offtarget_reject_threshold = 0.1)
         @test isempty(primers_strict)
+
+        # dg conditions/salt are propagated to candidate evaluation
+        msa_short = MSA(["ACGTACGT", "ACGTACGT"])
+        for (kwargs, fold_kwargs) in (
+            ((; dg_conds = :pcr), (; conditions = :pcr)),
+            ((; dg_salt = 100.0), (; salt = 100.0)),
+        )
+            ps = construct_primers(
+                msa_short;
+                length_range = 8:8,
+                tm_range = 0:100,
+                gc_range = 0:100,
+                min_delta_g = -100.0,
+                min_msadepth = 0.0,
+                offtarget_reject_threshold = 1.0,
+                dg_temp = 37.0,
+                kwargs...,
+            )
+            @test !isempty(ps)
+            p = ps[1]
+            expected = SeqFold.dg(
+                DegenOligo(String(p));
+                temp = 37.0,
+                fold_kwargs...,
+            )
+            @test p.dg == expected
+        end
     end
 
     @testset "best_pairs" begin
@@ -341,6 +371,20 @@ end
         @test p1 isa Primer{Oligo}
         @test isnothing(p1.adapter)
         @test String(p1) == "ACGTACGT"
+        @test p1.dg == SeqFold.dg("ACGTACGT"; temp = 37.0, molecule = :dna)
+
+        # Explicit ΔG conditions and salt
+        p_pcr = Primer(msa, 1:8; dg_conds = :pcr)
+        @test p_pcr.dg == SeqFold.dg("ACGTACGT"; temp = 37.0, molecule = :dna,
+            conditions = SeqFold.MeltingConditions(:pcr))
+        p_fold = Primer(msa, 1:8; dg_conds = SeqFold.FoldingConditions(Na = 100.0))
+        @test p_fold.dg == SeqFold.dg("ACGTACGT"; temp = 37.0, molecule = :dna,
+            conditions = SeqFold.FoldingConditions(Na = 100.0))
+        p_salt = Primer(msa, 1:8; dg_salt = 100.0)
+        @test p_salt.dg == SeqFold.dg("ACGTACGT"; temp = 37.0, molecule = :dna,
+            salt = 100.0)
+        @test_throws ArgumentError Primer(msa, 1:8; dg_conds = :pcr, dg_salt = 100.0)
+        @test_throws ArgumentError Primer(msa, 1:8; dg_salt = 10.0)
 
         # 2. Constructor with explicit adapter_pair
         p2 = Primer(msa, 1:8; adapter_pair = PrimerAdapters("GGG", "CCC"), max_dg_drop = Inf)
@@ -352,6 +396,9 @@ end
         p_adp = Primer(msa, 1:8; adapter_pair = adp, dg_temp = 50.0, max_dg_drop = Inf)
         @test p_adp.dg == SeqFold.dg("GGGACGTACGT"; temp = 50.0, molecule = :dna)
         @test_throws ArgumentError Primer(msa, 1:8; adapter_pair = adp, dg_temp = 50.0, max_dg_drop = -100.0)
+        p_adp_cond = Primer(msa, 1:8; adapter_pair = adp, dg_conds = :pcr, max_dg_drop = Inf)
+        @test p_adp_cond.dg == SeqFold.dg("GGGACGTACGT"; temp = 37.0, molecule = :dna,
+            conditions = SeqFold.MeltingConditions(:pcr))
 
         # 3. Constructor with custom description (descr)
         p3 = Primer(msa, 1:8; descr = "MyCustomPrimer")

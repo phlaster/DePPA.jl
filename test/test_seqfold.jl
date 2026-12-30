@@ -73,6 +73,18 @@ Random.seed!(42)
         d2 = SeqFold.dg("ATGGATTTAGATAGAT"; molecule=:dna)
         @test d1 == d2
 
+        # Conditions and salt are forwarded to SeqFold for DNA folding
+        o_dna = Oligo("GCGCGCGCGCG")
+        cond = SeqFold.MeltingConditions(:pcr)
+        @test SeqFold.dg(o_dna; salt=100.0) ==
+              SeqFold.dg(String(o_dna); molecule=:dna, salt=100.0)
+        @test SeqFold.dg(o_dna; conditions=cond) ==
+              SeqFold.dg(String(o_dna); molecule=:dna, conditions=cond)
+        @test SeqFold.dg(o_dna; conditions=:pcr) ==
+              SeqFold.dg(String(o_dna); molecule=:dna, conditions=cond)
+        @test_throws ArgumentError SeqFold.dg(o_dna; salt=100.0, conditions=cond)
+        @test_throws ArgumentError SeqFold.dg(o_dna; salt=10.0)
+
         # T-less (A/C/G-only) oligos must use DNA parameters, not :auto RNA detection
         @test SeqFold.dg(Oligo("GCGCGCGCGCG")) == SeqFold.dg("GCGCGCGCGCG"; molecule=:dna)
         @test SeqFold.dg(Oligo("GCGCGCGCGCG")) != SeqFold.dg("GCGCGCGCGCG"; molecule=:rna)
@@ -87,6 +99,15 @@ Random.seed!(42)
         @test SeqFold.dg(deg2; mode=:worstcase, max_samples=10) == round(minimum(energies), digits=2)
         @test SeqFold.dg(DegenOligo("SSSSSSSS"); max_samples=10, mode=:average) isa Float64
         @test !isnan(SeqFold.dg(DegenOligo("SSSSSSSS"); max_samples=10, mode=:worstcase))
+
+        # Degenerate folding forwards conditions/salt through the batch path
+        expected_salt = round(minimum(SeqFold.dg_batch(variants; temp=37.0, molecule=:dna, salt=100.0)), digits=2)
+        @test SeqFold.dg(deg2; mode=:worstcase, max_samples=10, salt=100.0) == expected_salt
+        cond = SeqFold.MeltingConditions(:pcr)
+        expected_cond = round(minimum(SeqFold.dg_batch(variants; temp=37.0, molecule=:dna, conditions=cond)), digits=2)
+        @test SeqFold.dg(deg2; mode=:worstcase, max_samples=10, conditions=cond) == expected_cond
+        @test SeqFold.dg(deg2; mode=:worstcase, max_samples=10, conditions=:pcr) == expected_cond
+        @test_throws ArgumentError SeqFold.dg(deg2; max_samples=10, salt=100.0, conditions=cond)
 
         # Degenerate: Average vs Worstcase
         deg = DegenOligo("ACNG", "test")
@@ -240,6 +261,10 @@ Random.seed!(42)
             SeqFold.tm(o; max_samples = 100, conf_int = 0.8, conditions = :pcr)
         @test Primers._ext_dg(o; max_samples = 100, temp = 37.0) ==
             SeqFold.dg(o; max_samples = 100, temp = 37.0)
+        @test Primers._ext_dg(o; max_samples = 100, temp = 37.0, conditions = :pcr) ==
+            SeqFold.dg(o; max_samples = 100, temp = 37.0, conditions = :pcr)
+        @test Primers._ext_dg(o; max_samples = 100, temp = 37.0, salt = 100.0) ==
+            SeqFold.dg(o; max_samples = 100, temp = 37.0, salt = 100.0)
         @test Primers._ext_gc_content(o) == SeqFold.gc_content(o)
 
         # Test Primer field accessors

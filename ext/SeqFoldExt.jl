@@ -61,7 +61,7 @@ function logsumexp(x::Vector{T}) where T
 end
 
 """
-    SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000, mode::Symbol=:average) -> Float64
+    SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000, mode::Symbol=:average, salt=nothing, conditions=nothing) -> Float64
 
 Compute the minimum free energy (ΔG, kcal/mol⁻¹) of an [`AbstractOligo`](@ref) at a specified temperature.
 
@@ -74,20 +74,48 @@ non-degenerate variants.
 - `max_samples::Int=1000`: Maximum number of variants to sample if the total number exceeds this limit.
 - `mode::Symbol=:average`: Calculation mode. `:average` computes the Boltzmann-weighted average ΔG,
   while `:worstcase` computes the minimum (most negative) ΔG among the sampled variants.
+- `salt=nothing`: Optional DNA monovalent cation concentration in mM (`50`–`1100`),
+  forwarded to [`SeqFold.dg`](@ref). Mutually exclusive with `conditions`.
+- `conditions=nothing`: Optional `SeqFold.FoldingConditions` / `SeqFold.MeltingConditions`
+  object or a preset `Symbol`/`String` such as `:pcr` or `:std` (resolved via
+  `SeqFold.MeltingConditions`; strand concentrations are ignored for folding).
+  Default `nothing` is the 1 M NaCl reference. Current Mg²⁺ ionic folding support is
+  limited to the validated hairpin-loop correction; stem/bulge/internal Mg²⁺ effects
+  remain documented limitations.
 
 # Returns
 - `Float64`: The calculated free energy (ΔG) in kcal/mol⁻¹, rounded to two decimal places.
 
 See also [`SeqFold.fold`](@ref), [`SeqFold.tm`](@ref), [`Oligos.unfolded_proportion`](@ref).
 """
-function SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000, mode::Symbol=:average)::Float64
+function _deppa_fold_conditions(conditions)
+    conditions === nothing && return nothing
+    conditions isa Union{Symbol,AbstractString} && return SeqFold.MeltingConditions(conditions)
+    return conditions
+end
+
+function SeqFold.dg(
+    oligo::AbstractOligo;
+    temp::Real=37.0,
+    max_samples::Int=1000,
+    mode::Symbol=:average,
+    salt=nothing,
+    conditions=nothing,
+)::Float64
     hasgaps(oligo) && error("Folding not supported for gapped sequences")
     isempty(oligo) && return NaN
     mode === :average || mode === :worstcase ||
         error("Invalid mode: $mode. Supported modes are :average and :worstcase.")
     max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
+    fold_conditions = _deppa_fold_conditions(conditions)
     total_variants = n_unique_oligos(oligo)
-    total_variants == 1 && return SeqFold.dg(String(oligo); temp=temp, molecule=:dna)
+    total_variants == 1 && return SeqFold.dg(
+        String(oligo);
+        temp=temp,
+        molecule=:dna,
+        salt=salt,
+        conditions=fold_conditions,
+    )
 
     T_K::Float64 = temp + 273.15
     R::Float64 = 1.9872e-3
@@ -107,7 +135,13 @@ function SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000
                 push!(seqs, Oligos._sample_nondegen_string(oligo))
             end
         end
-        energies = SeqFold.dg_batch(seqs; temp=temp, molecule=:dna)
+        energies = SeqFold.dg_batch(
+            seqs;
+            temp=temp,
+            molecule=:dna,
+            salt=salt,
+            conditions=fold_conditions,
+        )
         if mode === :average
             log_terms = [-ΔG / RT for ΔG in energies]
             log_Q = logsumexp(log_terms) - log(N)
@@ -412,15 +446,27 @@ function Primers._ext_tm(oligo::AbstractOligo; max_samples, conf_int, conditions
 end
 
 """
-    Primers._ext_dg(oligo::AbstractOligo; max_samples, temp)
+    Primers._ext_dg(oligo::AbstractOligo; max_samples, temp, salt=nothing, conditions=nothing)
 
 Compute the minimum free energy (ΔG) of an [`AbstractOligo`](@ref) using `SeqFold`.
 
 This is an internal extension hook used by the `Primers` module to dynamically load
 thermodynamic calculations without creating a hard dependency on `SeqFold`.
 """
-function Primers._ext_dg(oligo::AbstractOligo; max_samples, temp)
-    SeqFold.dg(oligo; max_samples=max_samples, temp=temp)
+function Primers._ext_dg(
+    oligo::AbstractOligo;
+    max_samples,
+    temp,
+    salt=nothing,
+    conditions=nothing,
+)
+    return SeqFold.dg(
+        oligo;
+        max_samples=max_samples,
+        temp=temp,
+        salt=salt,
+        conditions=conditions,
+    )
 end
 
 """

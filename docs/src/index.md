@@ -135,6 +135,27 @@ Reverse: GAGCTTVGAATTGAGYTTGGC at 56:76 (AMPL_2)
 Tm: 56.4±0.6 °C
 ```
 
+### Folding Conditions for ΔG
+
+By default, `Primer` and `construct_primers` calculate Tm with `tm_conds=:pcr` but
+ΔG with SeqFold's 1 M NaCl reference (`dg_conds=nothing`, `dg_salt=nothing`).
+Pass `dg_conds=:pcr` (or a `SeqFold.FoldingConditions`/`MeltingConditions`
+instance) to evaluate ΔG under the same preset conditions as Tm, or pass a
+DNA monovalent `dg_salt` in mM (`50`–`1100`); `dg_conds` and `dg_salt` are
+mutually exclusive. The conditions are not stored in the `Primer`; only the
+resulting `dg` scalar is stored.
+
+```julia
+conditions = SeqFold.MeltingConditions(:pcr)
+primer = Primer(alignment, 17:34; tm_conds = :pcr, dg_conds = conditions)
+primers = construct_primers(alignment; dg_conds = :pcr)
+```
+
+SeqFold 1.1's Mg²⁺ folding correction is currently validated only for hairpin
+loops. Stem/bulge/internal Mg²⁺ effects and direct dNTP/Tris folding effects are
+not validated, so a PCR-buffer ΔG should not be interpreted as a complete
+buffer-specific free energy.
+
 ### Designing Primers with Adapters
 
 You can automatically append 5' adapters (e.g., for multiplexing or sequencing platforms) to your primers using `setAdapters!`. Once set, `construct_primers` will automatically append them, recalculate $\Delta G$ at `dg_temp` for both the consensus and the full adapter-containing sequence, and discard candidates where the adapter worsens $\Delta G$ by more than `max_dg_drop` (default: 1.0 kcal/mol).

@@ -371,9 +371,9 @@ uuid = "91c51154-3ec4-41a3-a24f-3f23e20d615c"
 version = "1.4.10"
 
 [[deps.SeqFold]]
-git-tree-sha1 = "9aa19295aea23a103db8a2f6fbc3b90ce8a6194d"
+git-tree-sha1 = "ad17f583895db9a79d2554eb7d3687453807aa6b"
 uuid = "b3b2a78d-ef5a-44e0-bc1e-af93888afa44"
-version = "1.0.0"
+version = "1.1.0"
 
 [[deps.Serialization]]
 uuid = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
