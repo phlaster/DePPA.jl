@@ -150,4 +150,22 @@ const MIN_GC_OPTIONS = let
     d
 end
 
+# Optional progress-bar hooks. The ProgressMeter extension replaces these
+# fallbacks with real progress bars when ProgressMeter is loaded; without the
+# extension they are harmless no-ops.
+function _progress_bar(
+    n::Integer;
+    desc::AbstractString="",
+    barlen::Integer=10,
+    color::Symbol=:white,
+    enabled::Bool=true,
+)
+    enabled || return nothing
+    ext = Base.get_extension(parentmodule(@__MODULE__), :ProgressMeterExt)
+    ext === nothing && return nothing
+    return ext.make_progress(n; desc=desc, barlen=barlen, color=color)
+end
+
+_progress_next!(::Any) = nothing
+
 end # utils

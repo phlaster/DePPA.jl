@@ -3,6 +3,7 @@ using DePPA.Primers
 using DePPA.Alignments
 using DePPA.Oligos
 using SeqFold
+using ProgressMeter
 using Random
 
 function _planted_nested_msa()
@@ -55,6 +56,11 @@ function _planted_differential_msa()
 end
 
 @testset "Primers Tests" begin
+
+    @testset "ProgressMeter extension" begin
+        prog = DePPA.Utils._progress_bar(2; desc="test", barlen=5)
+        @test prog isa Progress
+    end
 
     @testset "Primer Constructor & Extensions" begin
         msa = MSA(["ACGTACGT", "ACGTACGT"])

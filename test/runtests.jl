@@ -22,6 +22,8 @@ Random.seed!(42)
         @test_throws ErrorException Primers._ext_dg(Oligo("A"); max_samples=1, temp=37.0)
         @test_throws ErrorException Primers._ext_gc_content(Oligo("A"))
         @test_throws ErrorException Oligos.unfolded_proportion(Oligo("ACGT"); temp=37.0, max_samples=10)
+        @test isnothing(DePPA.Utils._progress_bar(2))
+        @test DePPA.Utils._progress_next!(nothing) === nothing
     end
 
     @testset "Primers" include("test_primers.jl")

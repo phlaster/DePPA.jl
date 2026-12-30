@@ -88,6 +88,8 @@ While several tools exist for PCR primer design, they fundamentally differ in th
 `DePPA.jl` is designed to be highly interactive directly from the Julia REPL. It features rich, color-coded terminal output for alignments and primers.
 
 > **`MAFFT_jll` is used for automatic alignment, and `SeqFold` serves as the backend for nearest-neighbor thermodynamic calculations.**
+>
+> `ProgressMeter` is optional: load `using ProgressMeter` to enable progress bars for primer construction and bootstrap calculations; without it the same computations run without progress bars.
 
 ```julia
 julia> using Pkg

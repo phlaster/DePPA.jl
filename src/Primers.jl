@@ -15,8 +15,8 @@ export setAdapters!, getAdapters, PrimerAdapters
 using ..Utils
 using ..Oligos
 using ..Alignments
+import ..Utils: _progress_bar, _progress_next!
 
-using ProgressMeter
 using Statistics
 
 """
@@ -1051,7 +1051,7 @@ function construct_primers(
     end
 
     # 3. Multithreaded evaluation
-    prog = Progress(
+    prog = _progress_bar(
         length(candidates);
         desc=rpad("Constructing primers…", 25),
         color=:white,
@@ -1068,7 +1068,7 @@ function construct_primers(
             if !isnothing(p)
                 push!(primers, p)
             end
-            next!(prog)
+            _progress_next!(prog)
         finally
             unlock(l)
         end
@@ -1181,7 +1181,13 @@ function best_pairs(
     pairs = Amplicon[]
 
     total_comparisons = length(forwards) * length(reverses)
-    @showprogress desc=rpad("Paring…", 20) enabled=(total_comparisons > 10000) barlen=10 for f in forwards
+    prog = _progress_bar(
+        length(forwards);
+        desc=rpad("Paring…", 20),
+        barlen=10,
+        enabled=(total_comparisons > 10000),
+    )
+    for f in forwards
         for r in reverses
             if last(f.pos) >= first(r.pos)
                 # overlapping primers
@@ -1213,6 +1219,7 @@ function best_pairs(
 
             push!(pairs, Amplicon(f, r))
         end
+        _progress_next!(prog)
     end
 
     if sortby == :default || sortby == :tm_diff

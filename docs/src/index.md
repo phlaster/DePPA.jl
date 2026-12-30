@@ -30,6 +30,11 @@ Pkg.add("SeqFold")   # thermodynamic calculations for primer design
 using DePPA.Alignments, DePPA.Primers, MAFFT_jll, SeqFold
 ```
 
+`ProgressMeter` is an optional weak dependency: install it and load it with
+`using ProgressMeter` to enable progress bars for primer construction and
+bootstrap calculations. Without it, the same computations run without progress
+bars.
+
 ## Quick Start
 
 ### Loading data

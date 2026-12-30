@@ -3,7 +3,7 @@ module Alignments
 using ..Utils
 
 using ..Oligos
-using ProgressMeter
+import ..Utils: _progress_bar, _progress_next!
 using FastaIO
 using Random
 
@@ -41,7 +41,8 @@ function _bootstrap_base_counts(
     var_counts = zeros(4, L)
 
     if bootstrap > 1
-        @showprogress desc = progress_label barlen = barlen for b in 1:bootstrap
+        prog = _progress_bar(bootstrap; desc=progress_label, barlen=barlen)
+        for b in 1:bootstrap
             boot_rows = isnothing(rng) ? rand(1:n, n) : rand(rng, 1:n, n)
 
             Threads.@threads :static for j in 1:L
@@ -72,6 +73,7 @@ function _bootstrap_base_counts(
                 mean_counts[4, j] += dt / b
                 var_counts[4, j] += dt * (ft - mean_counts[4, j])
             end
+            _progress_next!(prog)
         end
         var_counts ./= (bootstrap - 1)
     else

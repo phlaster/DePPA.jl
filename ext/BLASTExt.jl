@@ -2,7 +2,6 @@ module BLASTExt
 
 using NCBIBlast
 using FastaIO
-using ProgressMeter
 
 using DePPA.Alignments
 using DePPA.Oligos  
