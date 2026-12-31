@@ -62,6 +62,33 @@ end
         @test prog isa Progress
     end
 
+    @testset "Reproducible sampling with explicit RNG" begin
+        msa_rng = MSA(["NNNNNNNN", "NNNNNNNN"])
+        p1 = Primer(msa_rng, 1:8; max_samples=5, rng=MersenneTwister(321))
+        p2 = Primer(msa_rng, 1:8; max_samples=5, rng=MersenneTwister(321))
+        @test p1.tm == p2.tm
+        @test p1.dg == p2.dg
+
+        kwargs = (
+            length_range=8:8,
+            tail_degen_pos=3,
+            head_degen_pos=8,
+            tm_range=0:100,
+            gc_range=0:100,
+            min_delta_g=-100.0,
+            min_msadepth=0.0,
+            offtarget_reject_threshold=1.0,
+            max_oligo_variants=100000,
+            max_samples=5,
+            dg_temp=37.0,
+        )
+        ps1 = construct_primers(msa_rng; rng=MersenneTwister(77), kwargs...)
+        ps2 = construct_primers(msa_rng; rng=MersenneTwister(77), kwargs...)
+        @test !isempty(ps1)
+        sig(ps) = sort([(p.pos, p.is_forward, p.tm, p.dg) for p in ps])
+        @test sig(ps1) == sig(ps2)
+    end
+
     @testset "Primer Constructor & Extensions" begin
         msa = MSA(["ACGTACGT", "ACGTACGT"])
 

@@ -226,6 +226,38 @@ end
         tm_self_samp = SeqFold.tm(deg_large; max_samples = 10)
         @test tm_self_samp.mean isa Float64
         @test tm_self_samp.min <= tm_self_samp.max
+
+        # Explicit RNG makes thermodynamic sampling reproducible
+        deg_rng = DegenOligo("ACGNACGN")
+        @test SeqFold.tm(
+            deg_rng,
+            deg_rng;
+            max_samples=3,
+            rng=MersenneTwister(123),
+        ) == SeqFold.tm(
+            deg_rng,
+            deg_rng;
+            max_samples=3,
+            rng=MersenneTwister(123),
+        )
+        @test SeqFold.tm(deg_rng; max_samples=3, rng=MersenneTwister(123)) ==
+              SeqFold.tm(deg_rng; max_samples=3, rng=MersenneTwister(123))
+        @test SeqFold.dg(deg_rng; max_samples=3, rng=MersenneTwister(123)) ==
+              SeqFold.dg(deg_rng; max_samples=3, rng=MersenneTwister(123))
+        @test Oligos.unfolded_proportion(
+            deg_rng;
+            temp=37.0,
+            max_samples=3,
+            rng=MersenneTwister(123),
+        ) == Oligos.unfolded_proportion(
+            deg_rng;
+            temp=37.0,
+            max_samples=3,
+            rng=MersenneTwister(123),
+        )
+        large = DegenOligo("NNNNNNNN")
+        @test SeqFold.dg(large; max_samples=5, rng=MersenneTwister(1)) !=
+              SeqFold.dg(large; max_samples=5, rng=MersenneTwister(2))
     end
 
     @testset "Removed legacy cache API" begin

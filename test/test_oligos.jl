@@ -336,6 +336,19 @@ end
     @test sample_max_gc(GappedOligo("A-N-C-")[1:4]) isa GappedOligo
     @test iszero(n_deg_pos(sample_max_gc(DegenOligo("ARN")[1:2])))
 
+    # Explicit RNG makes public sampling helpers reproducible without global state
+    deg_rng = DegenOligo("NNNNNNNN")
+    @test String(sampleNondeg(deg_rng; rng=MersenneTwister(1234))) ==
+          String(sampleNondeg(deg_rng; rng=MersenneTwister(1234)))
+    @test sampleChar(deg_rng; rng=MersenneTwister(7)) ==
+          sampleChar(deg_rng; rng=MersenneTwister(7))
+    @test String(sampleView(deg_rng, 4; rng=MersenneTwister(8))) ==
+          String(sampleView(deg_rng, 4; rng=MersenneTwister(8)))
+    @test String(sample_max_gc(deg_rng; rng=MersenneTwister(9))) ==
+          String(sample_max_gc(deg_rng; rng=MersenneTwister(9)))
+    @test String(sample_min_gc(deg_rng; rng=MersenneTwister(10))) ==
+          String(sample_min_gc(deg_rng; rng=MersenneTwister(10)))
+
     for _ in 1:NUM_RANDOM_TESTS
         nondeg = rolg(Oligo, rand(0:50))
         @test sampleNondeg(nondeg) == nondeg

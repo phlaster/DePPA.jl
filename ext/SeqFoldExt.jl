@@ -1,5 +1,6 @@
 module SeqFoldExt
 
+using Random
 using Statistics
 
 using SeqFold
@@ -61,7 +62,7 @@ function logsumexp(x::Vector{T}) where T
 end
 
 """
-    SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000, mode::Symbol=:ensemble, salt=nothing, conditions=nothing) -> Float64
+    SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000, mode::Symbol=:ensemble, salt=nothing, conditions=nothing, rng::AbstractRNG=Random.default_rng()) -> Float64
 
 Compute the minimum free energy (ΔG, kcal/mol⁻¹) of an [`AbstractOligo`](@ref) at a specified temperature.
 
@@ -87,6 +88,10 @@ non-degenerate variants and aggregating them with `mode`.
   Default `nothing` is the 1 M NaCl reference. Current Mg²⁺ ionic folding support is
   limited to the validated hairpin-loop correction; stem/bulge/internal Mg²⁺ effects
   remain documented limitations.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when
+  degenerate variant sampling is triggered. Pass a fixed seeded generator (for example
+  `MersenneTwister(42)`) for reproducible sampling; the default uses the task-local
+  generator and does not mutate global RNG state.
 
 # Returns
 - `Float64`: The calculated free energy (ΔG) in kcal/mol⁻¹, rounded to two decimal places.
@@ -106,6 +111,7 @@ function SeqFold.dg(
     mode::Symbol=:ensemble,
     salt=nothing,
     conditions=nothing,
+    rng::AbstractRNG=Random.default_rng(),
 )::Float64
     hasgaps(oligo) && error("Folding not supported for gapped sequences")
     isempty(oligo) && return NaN
@@ -137,7 +143,7 @@ function SeqFold.dg(
         else
             sizehint!(seqs, N)
             for _ in 1:N
-                push!(seqs, Oligos._sample_nondegen_string(oligo))
+                push!(seqs, Oligos._sample_nondegen_string(oligo; rng=rng))
             end
         end
         energies = SeqFold.dg_batch(
@@ -159,7 +165,7 @@ function SeqFold.dg(
 end
 
 """
-    SeqFold.tm(oligo1::AbstractOligo, oligo2::AbstractOligo; conditions=:pcr, quantile_level::Real=0.8, max_samples::Int=1000, kwargs...) -> NamedTuple
+    SeqFold.tm(oligo1::AbstractOligo, oligo2::AbstractOligo; conditions=:pcr, quantile_level::Real=0.8, max_samples::Int=1000, rng::AbstractRNG=Random.default_rng(), kwargs...) -> NamedTuple
 
 Calculate the melting temperature (Tm, °C) for the duplex formation of two [`AbstractOligo`](@ref) sequences.
 
@@ -175,6 +181,10 @@ variant Tm distribution, and min/max statistics.
 distribution: bounds are `(quantile(T, α), quantile(T, 1-α))`, `α=(1-quantile_level)/2`.
   This is a quantile interval of variants, not a confidence interval for the mean.
 - `max_samples::Int=1000`: Maximum number of variant pairs to sample if the total combinations exceed this limit.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when sampling is
+  triggered. Pass a fixed seeded generator (for example `MersenneTwister(42)`) for
+  reproducible sampling; the default uses the task-local generator and does not mutate
+  global RNG state.
 - `kwargs...`: Additional parameters to override preset conditions.
 
 # Returns
@@ -193,6 +203,7 @@ function SeqFold.tm(
     conditions=:pcr,
     quantile_level::Real=0.8,
     max_samples::Int=1000,
+    rng::AbstractRNG=Random.default_rng(),
     kwargs...
 )
     (hasgaps(oligo1) || hasgaps(oligo2)) && error("Melting temperature calculation not supported for gapped sequences")
@@ -219,13 +230,13 @@ function SeqFold.tm(
     sizehint!(seq2s, N + 2)
     if i * j > max_samples
         for _ in 1:N
-            push!(seq1s, Oligos._sample_nondegen_string(oligo1))
-            push!(seq2s, Oligos._sample_nondegen_string(oligo2))
+            push!(seq1s, Oligos._sample_nondegen_string(oligo1; rng=rng))
+            push!(seq2s, Oligos._sample_nondegen_string(oligo2; rng=rng))
         end
-        min1 = String(sample_min_gc(oligo1))
-        min2 = String(sample_min_gc(oligo2))
-        max1 = String(sample_max_gc(oligo1))
-        max2 = String(sample_max_gc(oligo2))
+        min1 = String(sample_min_gc(oligo1; rng=rng))
+        min2 = String(sample_min_gc(oligo2; rng=rng))
+        max1 = String(sample_max_gc(oligo1; rng=rng))
+        max2 = String(sample_max_gc(oligo2; rng=rng))
         push!(seq1s, min1, max1)
         push!(seq2s, min2, max2)
         vals = SeqFold.tm_batch(seq1s, seq2s; conditions=conditions, kwargs...)
@@ -258,7 +269,7 @@ function SeqFold.tm(
 end
 
 """
-    SeqFold.tm(oligo::AbstractOligo; conditions=:pcr, quantile_level::Real=0.9, max_samples::Int=1000, kwargs...) -> NamedTuple
+    SeqFold.tm(oligo::AbstractOligo; conditions=:pcr, quantile_level::Real=0.9, max_samples::Int=1000, rng::AbstractRNG=Random.default_rng(), kwargs...) -> NamedTuple
 
 Calculate the melting temperature (Tm, °C) for the self-complementary duplex formation of an [`AbstractOligo`](@ref).
 
@@ -273,6 +284,7 @@ function SeqFold.tm(
     conditions=:pcr,
     quantile_level::Real=0.9,
     max_samples::Int=1000,
+    rng::AbstractRNG=Random.default_rng(),
     kwargs...
 )
     hasgaps(oligo) && error("Melting temperature calculation not supported for gapped sequences")
@@ -300,12 +312,12 @@ function SeqFold.tm(
     sizehint!(complements, N + 2)
     if total_variants > max_samples
         for _ in 1:N
-            v = Oligos._sample_nondegen_string(oligo)
+            v = Oligos._sample_nondegen_string(oligo; rng=rng)
             push!(seqs, v)
             push!(complements, String(SeqFold.complement(v)))
         end
-        min_v = String(sample_min_gc(oligo))
-        max_v = String(sample_max_gc(oligo))
+        min_v = String(sample_min_gc(oligo; rng=rng))
+        max_v = String(sample_max_gc(oligo; rng=rng))
         push!(seqs, min_v, max_v)
         push!(complements, String(SeqFold.complement(min_v)), String(SeqFold.complement(max_v)))
         vals = SeqFold.tm_batch(seqs, complements; conditions=conditions, kwargs...)
@@ -378,7 +390,7 @@ See also [`SeqFold.tm`](@ref), [`SeqFold.dg`](@ref).
 SeqFold.gc_content(primer::AbstractPrimer) = primer.gc
 
 """
-    Oligos.unfolded_proportion(oligo::AbstractOligo; temp::Real, max_samples::Int) -> Float64
+    Oligos.unfolded_proportion(oligo::AbstractOligo; temp::Real, max_samples::Int, rng::AbstractRNG=Random.default_rng()) -> Float64
 
 Calculate the expected proportion of the oligomer population that remains unfolded (single-stranded) at a given temperature.
 
@@ -394,13 +406,16 @@ sequences shorter than 5 nt cannot form a hairpin in the SeqFold model and retur
 - `oligo::AbstractOligo`: The oligomer to evaluate.
 - `temp::Real`: The temperature (°C) at which to evaluate the folding equilibrium.
 - `max_samples::Int`: Maximum number of variants to sample if the total number exceeds this limit.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when sampling is
+  triggered. Pass a fixed seeded generator for reproducible sampling; the default uses
+  the task-local generator and does not mutate global RNG state.
 
 # Returns
 - `Float64`: The unfolded proportion, clamped between 0.0 and 1.0.
 
 See also [`SeqFold.dg`](@ref), [`Oligos.sampleNondeg`](@ref).
 """
-function Oligos.unfolded_proportion(oligo; temp, max_samples)
+function Oligos.unfolded_proportion(oligo; temp, max_samples, rng::AbstractRNG=Random.default_rng())
     hasgaps(oligo) && error("Folding not supported for gapped sequences")
     isempty(oligo) && return NaN
     max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
@@ -423,7 +438,7 @@ function Oligos.unfolded_proportion(oligo; temp, max_samples)
         end
     else
         for _ in 1:N
-            push!(seqs, Oligos._sample_nondegen_string(oligo))
+            push!(seqs, Oligos._sample_nondegen_string(oligo; rng=rng))
         end
     end
     energies = SeqFold.dg_batch(seqs; temp=temp, molecule=:dna)
@@ -444,19 +459,31 @@ function Primers._ext_revcomp(o::AbstractOligo)
 end
 
 """
-    Primers._ext_tm(oligo::AbstractOligo; max_samples, quantile_level, conditions)
+    Primers._ext_tm(oligo::AbstractOligo; max_samples, quantile_level, conditions, rng=Random.default_rng())
 
 Calculate the melting temperature (Tm) of an [`AbstractOligo`](@ref) using `SeqFold`.
 
 This is an internal extension hook used by the `Primers` module to dynamically load
 thermodynamic calculations without creating a hard dependency on `SeqFold`.
 """
-function Primers._ext_tm(oligo::AbstractOligo; max_samples, quantile_level, conditions)
-    SeqFold.tm(oligo; max_samples=max_samples, quantile_level=quantile_level, conditions=conditions)
+function Primers._ext_tm(
+    oligo::AbstractOligo;
+    max_samples,
+    quantile_level,
+    conditions,
+    rng::AbstractRNG=Random.default_rng(),
+)
+    return SeqFold.tm(
+        oligo;
+        max_samples=max_samples,
+        quantile_level=quantile_level,
+        conditions=conditions,
+        rng=rng,
+    )
 end
 
 """
-    Primers._ext_dg(oligo::AbstractOligo; max_samples, temp, mode=:ensemble, salt=nothing, conditions=nothing)
+    Primers._ext_dg(oligo::AbstractOligo; max_samples, temp, mode=:ensemble, salt=nothing, conditions=nothing, rng=Random.default_rng())
 
 Compute the minimum free energy (ΔG) of an [`AbstractOligo`](@ref) using `SeqFold`.
 `mode` selects degenerate-variant aggregation (`:ensemble` or `:worstcase`).
@@ -471,6 +498,7 @@ function Primers._ext_dg(
     mode=:ensemble,
     salt=nothing,
     conditions=nothing,
+    rng::AbstractRNG=Random.default_rng(),
 )
     return SeqFold.dg(
         oligo;
@@ -479,6 +507,7 @@ function Primers._ext_dg(
         mode=mode,
         salt=salt,
         conditions=conditions,
+        rng=rng,
     )
 end
 

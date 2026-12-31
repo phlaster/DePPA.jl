@@ -17,6 +17,7 @@ using ..Oligos
 using ..Alignments
 import ..Utils: _progress_bar, _progress_next!
 
+using Random
 using Statistics
 
 """
@@ -301,6 +302,7 @@ conditions. Reference-condition ΔG is not automatically a PCR-buffer ΔG.
 - `is_forward::Bool=true`: Design a forward (`true`) or reverse (`false`) primer.
 - `tail_length::Int=3`: Length of the 3' tail region.
 - `max_samples::Int=1000`: Number of samples for Monte Carlo estimation of Tm and ΔG.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when sampling is triggered. Pass a fixed seeded generator (for example `MersenneTwister(42)`) for reproducible Tm/ΔG; the default uses the task-local generator without mutating global RNG state.
 - `tm_quantile=0.8`: Central quantile coverage for the variant Tm distribution (`(quantile(T, α), quantile(T, 1-α))`, `α=(1-tm_quantile)/2`), not a confidence interval for the mean.
 - `tm_conds=:pcr`: Thermodynamic conditions for Tm calculation.
 - `dg_temp=37.0`: Temperature for ΔG calculation (for both consensus and adapter-containing sequence).
@@ -338,6 +340,7 @@ function Primer(
     is_forward::Bool=true,
     tail_length::Int=3,
     max_samples::Int=1000,
+    rng::AbstractRNG=Random.default_rng(),
     tm_quantile=0.8,
     tm_conds=:pcr,
     dg_temp=37.0,
@@ -371,6 +374,7 @@ function Primer(
         max_samples=max_samples,
         quantile_level=tm_quantile,
         conditions=tm_conds,
+        rng=rng,
     )
     delta_G = _ext_dg(
         underlying_oligo;
@@ -379,6 +383,7 @@ function Primer(
         salt=dg_salt,
         conditions=dg_conds,
         mode=dg_mode,
+        rng=rng,
     )
     GC = _ext_gc_content(underlying_oligo)
 
@@ -396,6 +401,7 @@ function Primer(
             salt=dg_salt,
             conditions=dg_conds,
             mode=dg_mode,
+            rng=rng,
         )
 
         if (final_dg - delta_G) < -max_dg_drop
@@ -749,6 +755,7 @@ Construct a list of candidate primers (both forward and reverse) from an MSA bas
 - `min_msadepth::Real=0.75`: Minimum sequence depth (coverage) required across the primer region.
 - `max_oligo_variants::Integer=100`: Maximum number of unique sequences the degenerate primer can represent.
 - `max_samples::Integer=5000`: Number of samples for Monte Carlo estimation of Tm and ΔG.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator used when sampling is triggered. With an explicit non-default RNG, independent per-candidate generators are derived deterministically in candidate order, so sampled candidate values are reproducible regardless of thread scheduling; the default uses task-local generators without mutating global RNG state.
 - `tm_quantile::Real=0.2`: Central quantile coverage for the variant Tm distribution used in `Tm.quantile` (`(quantile(T, α), quantile(T, 1-α))`, `α=(1-tm_quantile)/2`), not a confidence interval for the mean.
 - `tm_conds=:pcr`: Thermodynamic conditions for Tm calculation.
 - `dg_temp::Real=mean(tm_range)`: Temperature for ΔG calculation (for both consensus and adapter-containing sequence).
@@ -782,6 +789,7 @@ function construct_primers(
     min_msadepth::Real = 0.75,
     max_oligo_variants::Integer = 100,
     max_samples::Integer = 5000,
+    rng::AbstractRNG = Random.default_rng(),
     tm_quantile::Real = 0.2,
     tm_conds = :pcr,
     dg_temp::Real = mean(tm_range),
@@ -927,8 +935,15 @@ function construct_primers(
         end
     end
 
+    # Derive independent per-candidate RNG seeds from an explicit RNG on the
+    # main thread; task-local default RNG is used per worker when no explicit
+    # generator was supplied.
+    candidate_rng_seeds = rng isa Random.TaskLocalRNG ?
+        nothing :
+        [rand(rng, UInt64) for _ in eachindex(candidates)]
+
     # 2. Define thread-safe evaluation logic
-    @views @inbounds function _evaluate(interval::UnitRange{Int}, is_forward::Bool)
+    @views @inbounds function _evaluate(interval::UnitRange{Int}, is_forward::Bool, rng)
         len = length(interval)
         tail_len = min(tail_length, len)
         head_len = len - tail_len
@@ -1030,6 +1045,7 @@ function construct_primers(
             salt=dg_salt,
             conditions=dg_conds,
             mode=dg_mode,
+            rng=rng,
         )
         dg_val < min_delta_g && return nothing
 
@@ -1038,6 +1054,7 @@ function construct_primers(
             max_samples=max_samples,
             quantile_level=tm_quantile,
             conditions=tm_conds,
+            rng=rng,
         )
         (last(tm_range) < first(Tm.quantile) || last(Tm.quantile) < first(tm_range)) && return nothing
 
@@ -1055,6 +1072,7 @@ function construct_primers(
                 salt=dg_salt,
                 conditions=dg_conds,
                 mode=dg_mode,
+                rng=rng,
             )
 
             if (final_dg - dg_val) < -max_dg_drop
@@ -1086,8 +1104,12 @@ function construct_primers(
     l = ReentrantLock()
     primers = Union{Primer{Oligo},Primer{DegenOligo}}[]
 
-    Threads.@threads for (interval, is_forward) in candidates
-        p = _evaluate(interval, is_forward)
+    Threads.@threads for idx in eachindex(candidates)
+        interval, is_forward = candidates[idx]
+        local_rng = isnothing(candidate_rng_seeds) ?
+            Random.default_rng() :
+            MersenneTwister(candidate_rng_seeds[idx])
+        p = _evaluate(interval, is_forward, local_rng)
 
         lock(l)
         try

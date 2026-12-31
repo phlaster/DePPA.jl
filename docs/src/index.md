@@ -204,6 +204,28 @@ variants plus heuristic min-GC/max-GC probes (probes are excluded from
 interval: a candidate is rejected only if that interval does not overlap
 `tm_range`.
 
+### Reproducible Thermodynamic Sampling
+
+When `max_samples` triggers sampling of degenerate variants, pass an explicit
+`rng` to make results reproducible without mutating global RNG state:
+
+```julia
+using Random
+rng = MersenneTwister(42)
+tm_stats = SeqFold.tm(degenerate_oligo; rng=rng)
+dg_val = SeqFold.dg(degenerate_oligo; rng=rng)
+primer = Primer(alignment, 17:34; rng=MersenneTwister(42))
+primers = construct_primers(alignment; rng=MersenneTwister(42))
+```
+
+`SeqFold.tm`, `SeqFold.dg`, `Oligos.unfolded_proportion`, `Primer`, and
+`construct_primers` accept `rng::AbstractRNG=Random.default_rng()`. The default
+uses the task-local generator (no global `Random.seed!` side effects). For
+`construct_primers`, an explicit non-default RNG derives independent
+per-candidate generators deterministically in candidate order, so sampled
+values are reproducible regardless of thread scheduling. `MSA` bootstrap uses
+its existing `seed` keyword separately.
+
 ### Designing Primers with Adapters
 
 You can automatically append 5' adapters (e.g., for multiplexing or sequencing platforms) to your primers using `setAdapters!`. Once set, `construct_primers` will automatically append them, recalculate $\Delta G$ at `dg_temp` for both the consensus and the full adapter-containing sequence, and discard candidates where the adapter worsens $\Delta G$ by more than `max_dg_drop` (default: 1.0 kcal/mol).

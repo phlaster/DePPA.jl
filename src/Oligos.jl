@@ -2,6 +2,7 @@ module Oligos
 
 using ..Utils
 
+using Random
 using Statistics
 export AbstractOligo, AbstractDegen, AbstractGapped
 export Oligo, DegenOligo, GappedOligo, OligoView
@@ -568,30 +569,30 @@ nondegens(deg::DegenOligo) = iszero(n_deg_pos(deg)) ?
 nondegens(ov::OligoView{T}) where {T} = nondegens(T(ov))
 
 """
-    sampleChar(oligo::AbstractOligo) -> Char
+    sampleChar(oligo::AbstractOligo; rng::AbstractRNG=Random.default_rng()) -> Char
 
-Return a randomly sampled character from the oligomer sequence.
+Return a randomly sampled character from the oligomer sequence using `rng`.
 
 See also [`sampleView`](@ref), [`sampleNondeg`](@ref).
 """
-function sampleChar(oligo::AbstractOligo)
+function sampleChar(oligo::AbstractOligo; rng::AbstractRNG=Random.default_rng())
     n = length(oligo)
     iszero(n) && throw(ArgumentError("Cannot sample character from empty oligomer"))
-    return oligo[rand(1:n)]
+    return oligo[rand(rng, 1:n)]
 end
 
 """
-    sampleView(oligo::AbstractOligo, len::Int) -> OligoView
+    sampleView(oligo::AbstractOligo, len::Int; rng::AbstractRNG=Random.default_rng()) -> OligoView
 
-Return a random contiguous subsequence (view) of the specified length.
+Return a random contiguous subsequence (view) of the specified length using `rng`.
 
 See also [`OligoView`](@ref), [`sampleChar`](@ref).
 """
-function sampleView(oligo::AbstractOligo, len::Int)
+function sampleView(oligo::AbstractOligo, len::Int; rng::AbstractRNG=Random.default_rng())
     n = length(oligo)
     len <= 0 && throw(ArgumentError("Length must be positive, got $len"))
     len > n && throw(ArgumentError("Requested view length $len exceeds oligomer length $n"))
-    start = rand(1:(n - len + 1))
+    start = rand(rng, 1:(n - len + 1))
     return oligo[start:start + len - 1]
 end
 
@@ -602,55 +603,55 @@ _base_oligo_type(::Type{OligoView{U}}) where {U} = _base_oligo_type(U)
 _base_oligo_type(::Type{T}) where {T <: AbstractOligo} = T # fallback
 
 """
-    _sample_nondegen_string(oligo::AbstractOligo) -> String
+    _sample_nondegen_string(oligo::AbstractOligo; rng::AbstractRNG=Random.default_rng()) -> String
 
 Internal fast path returning a sampled non-degenerate sequence string while
 preserving the random draw order of [`sampleNondeg`](@ref).
 """
-function _sample_nondegen_string(d::AbstractOligo)
+function _sample_nondegen_string(d::AbstractOligo; rng::AbstractRNG=Random.default_rng())
     (d isa Oligo || d isa OligoView{Oligo}) && return String(d)
     isempty(d) && return ""
     buffer = Vector{Char}(undef, length(d))
     @inbounds for (i, c) in enumerate(d)
         options = get(IUPAC_B2V, c, ('-',))
-        buffer[i] = rand(options)
+        buffer[i] = rand(rng, options)
     end
     return String(buffer)
 end
 
 """
-    sampleNondeg(oligo::AbstractOligo) -> AbstractOligo
+    sampleNondeg(oligo::AbstractOligo; rng::AbstractRNG=Random.default_rng()) -> AbstractOligo
 
-Return a randomly sampled non-degenerate sequence from the possible variants of the oligomer.
+Return a randomly sampled non-degenerate sequence from the possible variants of the oligomer using `rng`.
 
 See also [`nondegens`](@ref), [`sample_max_gc`](@ref), [`sample_min_gc`](@ref).
 """
-sampleNondeg(o::Oligo) = o
-sampleNondeg(o::OligoView{Oligo}) = Oligo(o)
-function sampleNondeg(d::T) where {T <: AbstractOligo}
+sampleNondeg(o::Oligo; rng::AbstractRNG=Random.default_rng()) = o
+sampleNondeg(o::OligoView{Oligo}; rng::AbstractRNG=Random.default_rng()) = Oligo(o)
+function sampleNondeg(d::T; rng::AbstractRNG=Random.default_rng()) where {T <: AbstractOligo}
     OutType = _base_oligo_type(T)
     isempty(d) && return OutType()
-    s = _sample_nondegen_string(d)
+    s = _sample_nondegen_string(d; rng=rng)
     base_descr = description(d)
     descr = isempty(base_descr) ? "Non-degen sample" : "Non-degen sample of $base_descr"
     return OutType(s, descr)
 end
 
 """
-    sample_max_gc(oligo::AbstractOligo) -> AbstractOligo
+    sample_max_gc(oligo::AbstractOligo; rng::AbstractRNG=Random.default_rng()) -> AbstractOligo
 
-Return a non-degenerate sequence sampled from the oligomer, maximizing GC content.
+Return a non-degenerate sequence sampled from the oligomer using `rng`, maximizing GC content.
 
 See also [`sample_min_gc`](@ref), [`sampleNondeg`](@ref).
 """
-function sample_max_gc(d::T) where {T <: AbstractOligo}
+function sample_max_gc(d::T; rng::AbstractRNG=Random.default_rng()) where {T <: AbstractOligo}
     (isempty(d) || T == Oligo) && return d
     OutType = _base_oligo_type(T)
 
     buffer = Vector{Char}(undef, length(d))
     @inbounds for (i, c) in enumerate(d)
         options = get(MAX_GC_OPTIONS, c, ('-',))
-        buffer[i] = rand(options)
+        buffer[i] = rand(rng, options)
     end
 
     base_descr = description(d)
@@ -662,20 +663,20 @@ function sample_max_gc(d::T) where {T <: AbstractOligo}
 end
 
 """
-    sample_min_gc(oligo::AbstractOligo) -> AbstractOligo
+    sample_min_gc(oligo::AbstractOligo; rng::AbstractRNG=Random.default_rng()) -> AbstractOligo
 
-Return a non-degenerate sequence sampled from the oligomer, minimizing GC content.
+Return a non-degenerate sequence sampled from the oligomer using `rng`, minimizing GC content.
 
 See also [`sample_max_gc`](@ref), [`sampleNondeg`](@ref).
 """
-function sample_min_gc(d::T) where {T <: AbstractOligo}
+function sample_min_gc(d::T; rng::AbstractRNG=Random.default_rng()) where {T <: AbstractOligo}
     (isempty(d) || T == Oligo) && return d
     OutType = _base_oligo_type(T)
 
     buffer = Vector{Char}(undef, length(d))
     @inbounds for (i, c) in enumerate(d)
         options = get(MIN_GC_OPTIONS, c, ('-',))
-        buffer[i] = rand(options)
+        buffer[i] = rand(rng, options)
     end
 
     base_descr = description(d)
