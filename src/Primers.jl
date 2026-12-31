@@ -184,7 +184,9 @@ field remains the raw consensus (without adapter); `description(primer)` and
 
 Thermodynamic fields keep their existing meaning: `tm` and `gc` are computed from
 the consensus, while `dg` is computed from the adapter + consensus when an adapter
-is present (at `dg_temp`), otherwise from the consensus alone.
+is present (at `dg_temp`, using `dg_mode` for degenerate-variant aggregation),
+otherwise from the consensus alone. The aggregation mode and ionic conditions
+are not stored in the `Primer`; only the resulting `dg` scalar is stored.
 
 See also [`AbstractPrimer`](@ref), [`construct_primers`](@ref).
 """
@@ -274,8 +276,9 @@ end
 Construct a `Primer` object for a given interval in the MSA, calculating its thermodynamic properties.
 
 If global adapters are set via [`setAdapters!`](@ref), they are automatically prepended to the 5' end.
-Both the consensus ΔG and the full adapter + primer ΔG are calculated at `dg_temp`.
-If the adapter worsens ΔG by more than `max_dg_drop`, an `ArgumentError` is thrown.
+Both the consensus ΔG and the full adapter + primer ΔG are calculated at `dg_temp`
+using `dg_mode` for degenerate-variant aggregation. If the adapter worsens ΔG by
+more than `max_dg_drop`, an `ArgumentError` is thrown.
 
 When an adapter is present, sequence-facing APIs (`String(primer)`, `length`,
 `isempty`, iteration/indexing, `convert(DegenOligo, primer)`, `nondegens(primer)`,
@@ -298,12 +301,21 @@ conditions. Reference-condition ΔG is not automatically a PCR-buffer ΔG.
 - `dg_temp=37.0`: Temperature for ΔG calculation (for both consensus and adapter-containing sequence).
 - `dg_conds=nothing`: Thermodynamic conditions for ΔG calculation. `nothing` (default) keeps SeqFold's 1 M NaCl reference; accepts a preset `Symbol`/`String` such as `:pcr` or `:std` (resolved as `MeltingConditions`, strand concentrations ignored) or a `SeqFold.FoldingConditions`/`SeqFold.MeltingConditions` instance. Mutually exclusive with `dg_salt`. Current Mg²⁺ folding support in SeqFold corrects hairpin loops only; stem/bulge/internal Mg²⁺ and direct dNTP/Tris folding effects are not validated.
 - `dg_salt=nothing`: Optional DNA monovalent cation concentration in mM (`50`–`1100`) for ΔG calculation; mutually exclusive with `dg_conds`.
+- `dg_mode=:ensemble`: Aggregation of degenerate-variant folding energies. `:ensemble` (default) computes the effective ensemble free energy `-RT log(mean(exp(-ΔG_i/RT)))` (log-sum-exp; more stable variants dominate); `:worstcase` computes `minimum(ΔG_i)` (most stable/negative variant, conservative). Arithmetic mean, median and quantiles are not exposed by this scalar API.
 - `slack=0.0`: Minimum frequency threshold for including a base in the degenerate consensus.
 - `max_dg_drop::Real=1.0`: Maximum allowed ΔG drop when an adapter is present; exceeding it throws `ArgumentError`.
 - `descr`: Description string for the primer.
 
 See also [`construct_primers`](@ref), [`consensus_degen`](@ref), [`setAdapters!`](@ref).
 """
+function _validate_dg_mode(dg_mode)
+    dg_mode isa Symbol ||
+        throw(ArgumentError("dg_mode must be :ensemble or :worstcase, got $dg_mode"))
+    dg_mode in (:ensemble, :worstcase) ||
+        throw(ArgumentError("dg_mode must be :ensemble or :worstcase, got $dg_mode"))
+    return dg_mode
+end
+
 function _validate_dg_salt(dg_salt)
     isnothing(dg_salt) && return nothing
     dg_salt isa Real ||
@@ -326,6 +338,7 @@ function Primer(
     dg_temp=37.0,
     dg_conds=nothing,
     dg_salt=nothing,
+    dg_mode=:ensemble,
     slack=0.0,
     max_dg_drop::Real=1.0,
     adapter_pair=GLOBAL_ADAPTERS[],
@@ -344,6 +357,7 @@ function Primer(
     (isnothing(dg_conds) || isnothing(dg_salt)) ||
         throw(ArgumentError("dg_conds and dg_salt are mutually exclusive"))
     _validate_dg_salt(dg_salt)
+    _validate_dg_mode(dg_mode)
 
     underlying_oligo = DegenOligo(String(gapped_cons), string(descr))
 
@@ -359,6 +373,7 @@ function Primer(
         temp=dg_temp,
         salt=dg_salt,
         conditions=dg_conds,
+        mode=dg_mode,
     )
     GC = _ext_gc_content(underlying_oligo)
 
@@ -375,6 +390,7 @@ function Primer(
             temp=dg_temp,
             salt=dg_salt,
             conditions=dg_conds,
+            mode=dg_mode,
         )
 
         if (final_dg - delta_G) < -max_dg_drop
@@ -733,6 +749,7 @@ Construct a list of candidate primers (both forward and reverse) from an MSA bas
 - `dg_temp::Real=mean(tm_range)`: Temperature for ΔG calculation (for both consensus and adapter-containing sequence).
 - `dg_conds=nothing`: Thermodynamic conditions for ΔG calculation. `nothing` (default) keeps SeqFold's 1 M NaCl reference; accepts a preset `Symbol`/`String` such as `:pcr` or `:std` or a `SeqFold.FoldingConditions`/`SeqFold.MeltingConditions` instance. Mutually exclusive with `dg_salt`. Current Mg²⁺ folding support in SeqFold corrects hairpin loops only; stem/bulge/internal Mg²⁺ and direct dNTP/Tris folding effects are not validated.
 - `dg_salt=nothing`: Optional DNA monovalent cation concentration in mM (`50`–`1100`) for ΔG calculation; mutually exclusive with `dg_conds`.
+- `dg_mode=:ensemble`: Aggregation of degenerate-variant folding energies. `:ensemble` (default) computes the effective ensemble free energy `-RT log(mean(exp(-ΔG_i/RT)))` (log-sum-exp; stable variants dominate); `:worstcase` computes `minimum(ΔG_i)` (most stable/negative variant). `min_delta_g` filters by the resulting `dg` value for the selected mode.
 - `offtarget_reject_threshold::Real=0.75`: Maximum allowed average match probability for off-target binding **in the original MSA**. If a candidate primer matches another region in the MSA (outside its target interval) with an average probability greater than or equal to this threshold, it is discarded. Checks both forward and reverse complement orientations. This threshold does **not** apply to `negative_msa` alignments — each of those carries its own individual threshold.
 - `adapter_pair`: Optional [`PrimerAdapters`](@ref) from `GLOBAL_ADAPTERS[]`.
 - `max_dg_drop::Real=1.0`: Maximum allowed ΔG drop when adapter is appended.
@@ -765,6 +782,7 @@ function construct_primers(
     dg_temp::Real = mean(tm_range),
     dg_conds = nothing,
     dg_salt = nothing,
+    dg_mode = :ensemble,
     offtarget_reject_threshold::Real = 0.75,
     adapter_pair = GLOBAL_ADAPTERS[],
     max_dg_drop::Real = 1.0,
@@ -785,6 +803,7 @@ function construct_primers(
     (isnothing(dg_conds) || isnothing(dg_salt)) ||
         throw(ArgumentError("dg_conds and dg_salt are mutually exclusive"))
     _validate_dg_salt(dg_salt)
+    _validate_dg_mode(dg_mode)
     2 ≤ minimum(length_range) ||
         throw(ArgumentError("lower bound of length_range must be ≥ 2nt"))
     0 ≤ tail_length ≤ minimum(length_range) ||
@@ -1005,6 +1024,7 @@ function construct_primers(
             temp=dg_temp,
             salt=dg_salt,
             conditions=dg_conds,
+            mode=dg_mode,
         )
         dg_val < min_delta_g && return nothing
 
@@ -1029,6 +1049,7 @@ function construct_primers(
                 temp=dg_temp,
                 salt=dg_salt,
                 conditions=dg_conds,
+                mode=dg_mode,
             )
 
             if (final_dg - dg_val) < -max_dg_drop

@@ -167,6 +167,29 @@ loops. Stem/bulge/internal Mg²⁺ effects and direct dNTP/Tris folding effects 
 not validated, so a PCR-buffer ΔG should not be interpreted as a complete
 buffer-specific free energy.
 
+### ΔG Aggregation for Degenerate Primers
+
+For degenerate primers, `Primer.dg` and the `min_delta_g` filter aggregate the
+per-variant minimum-free-energy values using `dg_mode=:ensemble` by default:
+
+```text
+ΔG_eff = -RT · log( (1/N) · Σ exp(-ΔG_i / RT) )
+```
+
+This is the effective ensemble free energy of the variant pool (a log-sum-exp,
+where more stable variants contribute more strongly), not an arithmetic mean.
+Pass `dg_mode=:worstcase` to use `minimum(ΔG_i)`, the most stable/negative
+variant, for conservative screening. Arithmetic means, medians and quantiles are
+not exposed in this scalar API (they belong to a separate distribution/statistics
+API). When `max_samples` triggers sampling, both aggregation modes depend on the
+sampled variants; `:worstcase` is sample-limited and conservative. The selected
+mode is not stored in the `Primer`; only the resulting `dg` scalar is stored.
+
+```julia
+primer = Primer(alignment, 17:34; dg_mode = :ensemble)
+primers = construct_primers(alignment; dg_mode = :worstcase, min_delta_g = -8.0)
+```
+
 ### Designing Primers with Adapters
 
 You can automatically append 5' adapters (e.g., for multiplexing or sequencing platforms) to your primers using `setAdapters!`. Once set, `construct_primers` will automatically append them, recalculate $\Delta G$ at `dg_temp` for both the consensus and the full adapter-containing sequence, and discard candidates where the adapter worsens $\Delta G$ by more than `max_dg_drop` (default: 1.0 kcal/mol).

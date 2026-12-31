@@ -64,6 +64,8 @@ Random.seed!(42)
         @test isnan(SeqFold.dg(Oligo("")))
         @test_throws ErrorException SeqFold.dg(GappedOligo("A-C"))
         @test_throws ErrorException SeqFold.dg(DegenOligo("ACNG"), mode = :invalid_mode)
+        @test_throws ErrorException SeqFold.dg(DegenOligo("ACNG"), mode = :average)
+        @test_throws ErrorException SeqFold.dg(DegenOligo("ACNG"), mode = :mean)
         @test_throws ErrorException SeqFold.dg(Oligo("ACGTACGT"), mode = :invalid_mode)
         @test_throws ArgumentError SeqFold.dg(Oligo("ACGTACGT"); max_samples = 0)
         @test_throws ArgumentError SeqFold.dg(DegenOligo("ACNG"); max_samples = 0)
@@ -94,10 +96,10 @@ Random.seed!(42)
         variants = [String(o) for o in nondegens(deg2)]
         energies = SeqFold.dg_batch(variants; temp=37.0, molecule=:dna)
         RT = 1.9872e-3 * (37.0 + 273.15)
-        expected_avg = round(-RT * (log(sum(exp(-e / RT) for e in energies)) - log(length(energies))), digits=2)
-        @test SeqFold.dg(deg2; mode=:average, max_samples=10) == expected_avg
+        expected_ensemble = round(-RT * (log(sum(exp(-e / RT) for e in energies)) - log(length(energies))), digits=2)
+        @test SeqFold.dg(deg2; mode=:ensemble, max_samples=10) == expected_ensemble
         @test SeqFold.dg(deg2; mode=:worstcase, max_samples=10) == round(minimum(energies), digits=2)
-        @test SeqFold.dg(DegenOligo("SSSSSSSS"); max_samples=10, mode=:average) isa Float64
+        @test SeqFold.dg(DegenOligo("SSSSSSSS"); max_samples=10, mode=:ensemble) isa Float64
         @test !isnan(SeqFold.dg(DegenOligo("SSSSSSSS"); max_samples=10, mode=:worstcase))
 
         # Degenerate folding forwards conditions/salt through the batch path
@@ -111,16 +113,16 @@ Random.seed!(42)
 
         # Degenerate: Average vs Worstcase
         deg = DegenOligo("ACNG", "test")
-        avg_dg = SeqFold.dg(deg; mode = :average, max_samples = 10)
+        ens_dg = SeqFold.dg(deg; mode = :ensemble, max_samples = 10)
         worst_dg = SeqFold.dg(deg; mode = :worstcase, max_samples = 10)
-        @test avg_dg isa Float64
+        @test ens_dg isa Float64
         @test worst_dg isa Float64
-        @test worst_dg <= avg_dg # worstcase should be more negative or equal
+        @test worst_dg <= ens_dg # worstcase should be more negative or equal
 
         # Sampling path
         deg_large = DegenOligo("NNNNNNNN", "test_large")
         # 4^8 = 65536 variants, max_samples=100 forces sampling
-        samp_dg = SeqFold.dg(deg_large; max_samples = 100, mode = :average)
+        samp_dg = SeqFold.dg(deg_large; max_samples = 100, mode = :ensemble)
         @test samp_dg isa Float64
         @test !isnan(samp_dg)
 
@@ -265,6 +267,8 @@ Random.seed!(42)
             SeqFold.dg(o; max_samples = 100, temp = 37.0, conditions = :pcr)
         @test Primers._ext_dg(o; max_samples = 100, temp = 37.0, salt = 100.0) ==
             SeqFold.dg(o; max_samples = 100, temp = 37.0, salt = 100.0)
+        @test Primers._ext_dg(o; max_samples = 100, temp = 37.0, mode = :worstcase) ==
+            SeqFold.dg(o; max_samples = 100, temp = 37.0, mode = :worstcase)
         @test Primers._ext_gc_content(o) == SeqFold.gc_content(o)
 
         # Test Primer field accessors

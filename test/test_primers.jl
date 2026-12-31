@@ -219,6 +219,8 @@ end
         @test_throws ArgumentError construct_primers(msa; dg_conds = :pcr, dg_salt = 100.0)
         @test_throws ArgumentError construct_primers(msa; dg_salt = 10.0)
         @test_throws ArgumentError construct_primers(msa; dg_salt = NaN)
+        @test_throws ArgumentError construct_primers(msa; dg_mode = :average)
+        @test_throws ArgumentError construct_primers(msa; dg_mode = :mean)
 
         seq1 = "GATCTGTAATGAGCGGCAGACCGACCGCGAATTAGACCTCGCCGAAGCCCTGGCCGCCAAGCTCAATTCGAAGCTCATTCAC----"
         seq2 = "CATTTGCAACGAGCGTCAGACCGACCGCGAACTCGACCTGGCCGAAGCGCTGGCTGCCAAACTCAATTCTAAGCTCATC-------"
@@ -235,6 +237,31 @@ end
 
         primers_strict = construct_primers(msa_1; offtarget_reject_threshold = 0.1)
         @test isempty(primers_strict)
+
+        # dg_mode is propagated and controls min_delta_g filtering
+        msa_deg = MSA(["GCGCGCGCGCGCGCGC", "GCGCGCGCGCGCGCGA"])
+        base_kwargs = (;
+            length_range = 16:16,
+            tail_degen_pos = 1,
+            tm_range = 0:100,
+            gc_range = 0:100,
+            min_msadepth = 0.0,
+            offtarget_reject_threshold = 1.0,
+            dg_temp = 37.0,
+        )
+        ens_all = construct_primers(msa_deg; dg_mode = :ensemble, min_delta_g = -100.0, base_kwargs...)
+        wc_all = construct_primers(msa_deg; dg_mode = :worstcase, min_delta_g = -100.0, base_kwargs...)
+        @test !isempty(ens_all) && !isempty(wc_all)
+        pe = first(ens_all)
+        pw = only(filter(p -> p.pos == pe.pos && p.is_forward == pe.is_forward, wc_all))
+        @test pe.dg == SeqFold.dg(pe.consensus; temp = 37.0, mode = :ensemble)
+        @test pw.dg == SeqFold.dg(pw.consensus; temp = 37.0, mode = :worstcase)
+        @test pw.dg < pe.dg
+        threshold = (pe.dg + pw.dg) / 2
+        filt_ens = construct_primers(msa_deg; dg_mode = :ensemble, base_kwargs..., min_delta_g = threshold)
+        filt_wc = construct_primers(msa_deg; dg_mode = :worstcase, base_kwargs..., min_delta_g = threshold)
+        @test any(p -> p.pos == pe.pos && p.is_forward == pe.is_forward, filt_ens)
+        @test !any(p -> p.pos == pe.pos && p.is_forward == pe.is_forward, filt_wc)
 
         # dg conditions/salt are propagated to candidate evaluation
         msa_short = MSA(["ACGTACGT", "ACGTACGT"])
@@ -391,6 +418,17 @@ end
             salt = 100.0)
         @test_throws ArgumentError Primer(msa, 1:8; dg_conds = :pcr, dg_salt = 100.0)
         @test_throws ArgumentError Primer(msa, 1:8; dg_salt = 10.0)
+        @test_throws ArgumentError Primer(msa, 1:8; dg_mode = :average)
+        @test_throws ArgumentError Primer(msa, 1:8; dg_mode = :mean)
+
+        # Degenerate ΔG aggregation: effective ensemble vs worstcase
+        msa_deg = MSA(["GCGCGCGCGCGCGCGC", "GCGCGCGCGCGCGCGA"])
+        p_ens = Primer(msa_deg, 1:16; dg_mode = :ensemble)
+        p_wc = Primer(msa_deg, 1:16; dg_mode = :worstcase)
+        @test p_ens.consensus isa DegenOligo
+        @test p_ens.dg == SeqFold.dg(p_ens.consensus; temp = 37.0, mode = :ensemble)
+        @test p_wc.dg == SeqFold.dg(p_wc.consensus; temp = 37.0, mode = :worstcase)
+        @test p_wc.dg < p_ens.dg
 
         # 2. Constructor with explicit adapter_pair
         p2 = Primer(msa, 1:8; adapter_pair = PrimerAdapters("GGG", "CCC"), max_dg_drop = Inf)

@@ -61,19 +61,24 @@ function logsumexp(x::Vector{T}) where T
 end
 
 """
-    SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000, mode::Symbol=:average, salt=nothing, conditions=nothing) -> Float64
+    SeqFold.dg(oligo::AbstractOligo; temp::Real=37.0, max_samples::Int=1000, mode::Symbol=:ensemble, salt=nothing, conditions=nothing) -> Float64
 
 Compute the minimum free energy (ΔG, kcal/mol⁻¹) of an [`AbstractOligo`](@ref) at a specified temperature.
 
 For degenerate oligomers, calculate the free energy by sampling or enumerating all unique
-non-degenerate variants.
+non-degenerate variants and aggregating them with `mode`.
 
 # Arguments
 - `oligo::AbstractOligo`: The oligomer to fold.
 - `temp::Real=37.0`: The temperature (°C) at which to perform the folding.
 - `max_samples::Int=1000`: Maximum number of variants to sample if the total number exceeds this limit.
-- `mode::Symbol=:average`: Calculation mode. `:average` computes the Boltzmann-weighted average ΔG,
-  while `:worstcase` computes the minimum (most negative) ΔG among the sampled variants.
+- `mode::Symbol=:ensemble`: Aggregation mode for degenerate oligomers.
+  `:ensemble` computes the effective ensemble free energy
+  `-RT * log(mean(exp(-ΔG_i/RT)))` (log-sum-exp over variants, where more stable variants
+  contribute more strongly); `:worstcase` computes `minimum(ΔG_i)` (the most negative/
+  most stable variant). Arithmetic mean, median and quantile statistics are not computed
+  by this scalar API. When sampling is used (`total_variants > max_samples`), both modes
+  depend on the sampled variants; `:worstcase` is conservative and sample-limited.
 - `salt=nothing`: Optional DNA monovalent cation concentration in mM (`50`–`1100`),
   forwarded to [`SeqFold.dg`](@ref). Mutually exclusive with `conditions`.
 - `conditions=nothing`: Optional `SeqFold.FoldingConditions` / `SeqFold.MeltingConditions`
@@ -98,14 +103,14 @@ function SeqFold.dg(
     oligo::AbstractOligo;
     temp::Real=37.0,
     max_samples::Int=1000,
-    mode::Symbol=:average,
+    mode::Symbol=:ensemble,
     salt=nothing,
     conditions=nothing,
 )::Float64
     hasgaps(oligo) && error("Folding not supported for gapped sequences")
     isempty(oligo) && return NaN
-    mode === :average || mode === :worstcase ||
-        error("Invalid mode: $mode. Supported modes are :average and :worstcase.")
+    mode === :ensemble || mode === :worstcase ||
+        error("Invalid mode: $mode. Supported modes are :ensemble and :worstcase.")
     max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
     fold_conditions = _deppa_fold_conditions(conditions)
     total_variants = n_unique_oligos(oligo)
@@ -122,7 +127,7 @@ function SeqFold.dg(
     RT::Float64 = R * T_K
     N::Int = Int(min(total_variants, max_samples))
     ΔGs::Float64 = Inf64
-    if mode === :average || mode === :worstcase
+    if mode === :ensemble || mode === :worstcase
         seqs = String[]
         if total_variants <= max_samples
             sizehint!(seqs, N)
@@ -142,15 +147,13 @@ function SeqFold.dg(
             salt=salt,
             conditions=fold_conditions,
         )
-        if mode === :average
+        if mode === :ensemble
             log_terms = [-ΔG / RT for ΔG in energies]
             log_Q = logsumexp(log_terms) - log(N)
             ΔGs = -RT * log_Q
         else
             ΔGs = minimum(energies)
         end
-    else
-        error("Invalid mode: $mode. Supported modes are :average and :worstcase.")
     end
     return round(ΔGs, digits=2)
 end
@@ -446,9 +449,10 @@ function Primers._ext_tm(oligo::AbstractOligo; max_samples, conf_int, conditions
 end
 
 """
-    Primers._ext_dg(oligo::AbstractOligo; max_samples, temp, salt=nothing, conditions=nothing)
+    Primers._ext_dg(oligo::AbstractOligo; max_samples, temp, mode=:ensemble, salt=nothing, conditions=nothing)
 
 Compute the minimum free energy (ΔG) of an [`AbstractOligo`](@ref) using `SeqFold`.
+`mode` selects degenerate-variant aggregation (`:ensemble` or `:worstcase`).
 
 This is an internal extension hook used by the `Primers` module to dynamically load
 thermodynamic calculations without creating a hard dependency on `SeqFold`.
@@ -457,6 +461,7 @@ function Primers._ext_dg(
     oligo::AbstractOligo;
     max_samples,
     temp,
+    mode=:ensemble,
     salt=nothing,
     conditions=nothing,
 )
@@ -464,6 +469,7 @@ function Primers._ext_dg(
         oligo;
         max_samples=max_samples,
         temp=temp,
+        mode=mode,
         salt=salt,
         conditions=conditions,
     )
