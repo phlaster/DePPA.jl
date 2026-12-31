@@ -315,3 +315,13 @@ AMPL_2_R_76; GAGCTTVGAATTGAGYTTGGC; 0.02
 julia> export_evrogen("primers.txt", [a1, a1a, a2])
 "primers.txt"
 ```
+
+`export_evrogen` also accepts `NestedAmplicon`, `DifferentialAmplicon` and
+`NestedDifferentialAmplicon`, as well as vectors of `AbstractAmplicon`. Nested
+designs are flattened outer then inner; differential designs subset then other;
+nested-differential designs outer subset, outer other, inner subset, inner
+other; each reaction writes forward then reverse. Duplicate reagents with the
+same base name, sequence and scale are written once and skipped with a warning;
+name collisions between different reagents get deterministic `_2`, `_3`, ...
+suffixes with a warning. `DifferentialSite` is not a PCR reaction and is not
+exported directly.

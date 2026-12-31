@@ -216,6 +216,14 @@ julia> export_evrogen("primers.txt", [a1, a2], scale=0.02)
 "primers.txt"
 ```
 
+Nested, differential and nested-differential amplicons can also be exported
+directly (or in mixed `AbstractAmplicon` vectors). They are flattened in the
+order outer→inner, subset→other, nested-differential outer subset→outer other→
+inner subset→inner other, with forward before reverse per reaction. Identical
+reagents sharing base name, sequence and scale are emitted once with a warning;
+name collisions between different reagents get `_2`, `_3`, ... suffixes with a
+warning.
+
 ## Python Integration
 
 `DePPA.jl` can be seamlessly integrated into Python bioinformatics pipelines using [`juliacall`](https://pypi.org/project/juliacall/).

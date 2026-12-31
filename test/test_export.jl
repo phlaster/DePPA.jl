@@ -76,13 +76,12 @@ using DePPA.Primers
         content = String(take!(io))
         @test content == "MyForward_F_1; ACGT; 0.2\nMyReverse_R_8; TGCA; 0.2\n"
 
-        # Vector of pairs
+        # Duplicate reagents with same name/sequence/scale are emitted once with warnings
         io = IOBuffer()
-        export_evrogen(io, [pair1, pair1])
+        @test_logs (:warn, r"Skipping duplicate Evrogen reagent") (:warn, r"Skipping duplicate Evrogen reagent") export_evrogen(io, [pair1, pair1])
         content = String(take!(io))
-        @test occursin("MyForward_F_1; ACGT; 0.04", content)
-        @test occursin("MyReverse_R_8; TGCA; 0.04", content)
-        @test length(split(content, '\n')) == 5 # 4 lines + empty trailing line
+        @test content == "MyForward_F_1; ACGT; 0.04\nMyReverse_R_8; TGCA; 0.04\n"
+        @test length(split(content, '\n')) == 3 # 2 lines + empty trailing line
 
         # Check name generation: empty description and sanitization
         io = IOBuffer()
@@ -208,13 +207,92 @@ end
     col_p2 = Primer{Oligo}(msa, 1:4, true, Oligo("ACGA", "Dup"), 3, tm, -5.0, 0.5, 0.0)
     col_p3 = Primer{Oligo}(msa, 1:4, true, Oligo("ACGG", "Dup"), 3, tm, -5.0, 0.5, 0.0)
     io = IOBuffer()
-    export_evrogen(io, [col_p1, col_p2, col_p3])
+    @test_logs (:warn, r"Evrogen name collision") (:warn, r"Evrogen name collision") export_evrogen(io, [col_p1, col_p2, col_p3])
     @test String(take!(io)) ==
           "Dup_F_1; ACGT; 0.04\nDup_F_1_2; ACGA; 0.04\nDup_F_1_3; ACGG; 0.04\n"
 
     pair_dup = Amplicon(col_p1, p_rev)
     io = IOBuffer()
-    export_evrogen(io, [pair_dup, pair_dup])
+    @test_logs (:warn, r"Skipping duplicate Evrogen reagent") (:warn, r"Skipping duplicate Evrogen reagent") export_evrogen(io, [pair_dup, pair_dup])
     @test String(take!(io)) ==
-          "Dup_F_1; ACGT; 0.04\nRev_R_8; TGCA; 0.04\nDup_F_1_2; ACGT; 0.04\nRev_R_8_2; TGCA; 0.04\n"
+          "Dup_F_1; ACGT; 0.04\nRev_R_8; TGCA; 0.04\n"
+end
+
+@testset "Evrogen Export: Nested and Differential Amplicons" begin
+    msa = MSA(["ACGTACGT", "ACGTACGT"])
+    tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
+    mkp(desc, pos, is_fwd, seq) = Primer{Oligo}(
+        msa, pos, is_fwd, Oligo(seq, desc), 3, tm, -5.0, 0.5, 0.0,
+    )
+
+    outer_f = mkp("OuterF", 1:4, true, "AAAA")
+    outer_r = mkp("OuterR", 5:8, false, "TTTT")
+    inner_f = mkp("InnerF", 2:5, true, "CCCC")
+    inner_r = mkp("InnerR", 4:7, false, "GGGG")
+    outer = Amplicon(outer_f, outer_r)
+    inner = Amplicon(inner_f, inner_r)
+    nested = NestedAmplicon(outer, inner)
+
+    make_diff(prefix) = begin
+        sub_f = DifferentialPrimer(mkp(prefix * "SubF", 1:4, true, "ACGT"), [1], [2], 0.9, 0.1, 0.8)
+        sub_r = DifferentialPrimer(mkp(prefix * "SubR", 5:8, false, "TGCA"), [1], [2], 0.9, 0.1, 0.8)
+        oth_f = DifferentialPrimer(mkp(prefix * "OthF", 1:4, true, "ACGA"), [2], [1], 0.9, 0.1, 0.8)
+        oth_r = DifferentialPrimer(mkp(prefix * "OthR", 5:8, false, "TGCT"), [2], [1], 0.9, 0.1, 0.8)
+        fsite = DifferentialSite(sub_f, oth_f, 0.8)
+        rsite = DifferentialSite(sub_r, oth_r, 0.8)
+        return DifferentialAmplicon(
+            Amplicon(sub_f, sub_r), Amplicon(oth_f, oth_r),
+            fsite, rsite, 0.9, 0.1, 0.9, 0.1, 0.8,
+        )
+    end
+
+    diff = make_diff("")
+    inner_diff = make_diff("In")
+    nested_diff = NestedDifferentialAmplicon(diff, inner_diff)
+
+    io = IOBuffer()
+    export_evrogen(io, nested)
+    @test String(take!(io)) == "OuterF_F_1; AAAA; 0.04\nOuterR_R_8; TTTT; 0.04\nInnerF_F_2; CCCC; 0.04\nInnerR_R_7; GGGG; 0.04\n"
+
+    io = IOBuffer()
+    export_evrogen(io, diff)
+    @test String(take!(io)) == "SubF_F_1; ACGT; 0.04\nSubR_R_8; TGCA; 0.04\nOthF_F_1; ACGA; 0.04\nOthR_R_8; TGCT; 0.04\n"
+
+    io = IOBuffer()
+    export_evrogen(io, nested_diff)
+    @test String(take!(io)) == "SubF_F_1; ACGT; 0.04\nSubR_R_8; TGCA; 0.04\nOthF_F_1; ACGA; 0.04\nOthR_R_8; TGCT; 0.04\nInSubF_F_1; ACGT; 0.04\nInSubR_R_8; TGCA; 0.04\nInOthF_F_1; ACGA; 0.04\nInOthR_R_8; TGCT; 0.04\n"
+
+    # Mixed vector of plain/nested/differential amplicons preserves vector + flatten order
+    io = IOBuffer()
+    export_evrogen(io, AbstractAmplicon[outer, diff])
+    @test String(take!(io)) == "OuterF_F_1; AAAA; 0.04\nOuterR_R_8; TTTT; 0.04\nSubF_F_1; ACGT; 0.04\nSubR_R_8; TGCA; 0.04\nOthF_F_1; ACGA; 0.04\nOthR_R_8; TGCT; 0.04\n"
+
+    # Duplicate reagents across flattened reactions are skipped with warnings
+    io = IOBuffer()
+    @test_logs (:warn, r"Skipping duplicate Evrogen reagent") (:warn, r"Skipping duplicate Evrogen reagent") export_evrogen(io, AbstractAmplicon[outer, nested])
+    @test String(take!(io)) == "OuterF_F_1; AAAA; 0.04\nOuterR_R_8; TTTT; 0.04\nInnerF_F_2; CCCC; 0.04\nInnerR_R_7; GGGG; 0.04\n"
+
+    # Name collisions between different reagents get suffix + warnings in Amplicon path
+    dup_a = Amplicon(mkp("Same", 1:4, true, "AAAA"), mkp("SameR", 5:8, false, "TTTT"))
+    dup_b = Amplicon(mkp("Same", 1:4, true, "CCCC"), mkp("SameR", 5:8, false, "GGGG"))
+    io = IOBuffer()
+    @test_logs (:warn, r"Evrogen name collision") (:warn, r"Evrogen name collision") export_evrogen(io, [dup_a, dup_b])
+    @test String(take!(io)) == "Same_F_1; AAAA; 0.04\nSameR_R_8; TTTT; 0.04\nSame_F_1_2; CCCC; 0.04\nSameR_R_8_2; GGGG; 0.04\n"
+
+    # File overload and scale validation
+    tmpfile = tempname() * ".txt"
+    try
+        ret = export_evrogen(tmpfile, nested; scale = "0.2")
+        @test ret == tmpfile
+        @test readlines(tmpfile) == [
+            "OuterF_F_1; AAAA; 0.2",
+            "OuterR_R_8; TTTT; 0.2",
+            "InnerF_F_2; CCCC; 0.2",
+            "InnerR_R_7; GGGG; 0.2",
+        ]
+    finally
+        rm(tmpfile, force = true)
+    end
+    @test_throws ArgumentError export_evrogen(IOBuffer(), nested; scale = 0)
+    @test_throws MethodError export_evrogen(IOBuffer(), diff.forward_site)
 end
