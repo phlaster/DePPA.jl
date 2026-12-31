@@ -2,7 +2,7 @@
 
 **D**egenerate **P**rimer **P**air **A**ssembler
 
-`DePPA.jl` is a high-performance pure Julia package for multiple sequence alignment (MSA) analysis and PCR primer design. The package is specifically engineered to handle degenerate (IUPAC) nucleotide sequences and provides rigorous statistical calculations for the thermodynamic properties of primer pools.
+`DePPA.jl` is a high-performance Julia package for multiple sequence alignment (MSA) analysis and PCR primer design. The package is specifically engineered to handle degenerate (IUPAC) nucleotide sequences and provides rigorous statistical calculations for the thermodynamic properties of primer pools. The core package depends only on the Julia standard libraries `Random` and `Statistics`; alignment, FASTA I/O, nearest-neighbor thermodynamics and progress bars are optional extensions, loaded only when you load the corresponding package.
 
 ## Features
 
@@ -10,36 +10,39 @@
 - **MSA Analysis:** Efficient parsing of FASTA alignments, calculation of position-specific metrics (depth, determinacy), and generation of consensus sequences. Includes a customizable terminal viewer.
 - **Thermodynamic Primer Design:** Automated MSA scanning and multi-criteria filtering. Primers are evaluated based on the statistical distribution of $T_m$ and $\Delta G$ across their degenerate variants.
 - **Specificity Filtering:** Evaluates candidate primers against the input MSA to reject off-target binding sites, using a probabilistic threshold (`offtarget_reject_threshold`) for both forward and reverse complement matches.
-- **Lazy Thermodynamic Engine:** Core alignment and sequence manipulation requires no external dependencies. Nearest-neighbor (NN) thermodynamic calculations are seamlessly integrated via a Julia Extension linking to SeqFold.jl, loading the heavy dependencies only when required.
+- **Lazy Extensions:** Core oligo/MSA data structures, sequence manipulation, MSA statistics and REPL display need no third-party packages — only the `Random` and `Statistics` standard libraries. Optional features are attached through Julia weak dependencies and loaded on demand: `SeqFold` for nearest-neighbor (NN) thermodynamics, `MAFFT_jll` for in-place alignment, `FastaIO` for FASTA file I/O and `ProgressMeter` for progress bars.
 
 ## Installation
 
-To use the core alignment and sequence features, install `DePPA.jl`:
+Install the core package:
 
 ```julia
 using Pkg
 Pkg.add("DePPA")
 ```
 
-For alignment and thermodynamic calculations, you also need to load the optional extensions:
+The core data structures (oligos, MSAs), sequence manipulation, MSA statistics
+and REPL display need no third-party Julia packages: the only dependencies are
+the standard libraries `Random` and `Statistics`.
+
+Everything else is an optional weak dependency. Install and load it explicitly
+to enable the corresponding feature:
 
 ```julia
-Pkg.add("MAFFT_jll") # in-place multiple sequence alignment engine
-Pkg.add("SeqFold")   # thermodynamic calculations for primer design
-Pkg.add("FastaIO")   # FASTA file I/O
-
-using DePPA.Alignments, DePPA.Primers, MAFFT_jll, SeqFold, FastaIO
+Pkg.add(["SeqFold", "MAFFT_jll", "FastaIO", "ProgressMeter"]) # optional
+using DePPA.Alignments, DePPA.Primers
+using SeqFold, MAFFT_jll, FastaIO
 ```
 
-`ProgressMeter` is an optional weak dependency: install it and load it with
-`using ProgressMeter` to enable progress bars for primer construction and
-bootstrap calculations. Without it, the same computations run without progress
-bars.
+| Feature | Optional package | Behaviour when it is not loaded |
+| --- | --- | --- |
+| Primer construction (`construct_primers`), `Primer` thermodynamics/scoring, `pseudoblast`, `SeqFold.tm`/`SeqFold.dg`/`SeqFold.gc_content`/`SeqFold.revcomp`/`SeqFold.complement` on oligos, `unfolded_proportion` | `SeqFold` | These calls throw an error asking to `using SeqFold`; the core oligo/MSA API keeps working |
+| In-place alignment (`MSA(...; mafft=true)`) | `MAFFT_jll` | Throws an error asking to `using MAFFT_jll` |
+| FASTA file input (`MSA(path)`); also required for `MAFFT_jll` alignment of a FASTA file | `FastaIO` | Throws an error asking to `using FastaIO`; an `MSA` built from strings or oligomers works without it |
+| Progress bars for primer construction and bootstrap calculations | `ProgressMeter` | The same computations run without progress bars |
 
-`FastaIO` is also an optional weak dependency: install and load it with
-`using FastaIO` to read FASTA files via `MSA(path)`. Constructing an `MSA` from
-strings or oligomers works without it; alignment from a FASTA file with
-`MAFFT_jll` also requires `FastaIO`.
+Extensions attach automatically as soon as the package is loaded; nothing else
+has to be enabled.
 
 ## Quick Start
 

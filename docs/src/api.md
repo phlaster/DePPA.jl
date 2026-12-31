@@ -10,7 +10,7 @@ The top-level module orchestrates the package's subcomponents and provides a uni
 DePPA
 ```
 
-All useful functions are typically obtained by loading submodules. Some functions are useless without loading 3rd-party packages like `MAFFT_jll`.
+All useful functions are typically obtained by loading submodules. Some functions require optional extension packages (weak dependencies) to be loaded first, such as `SeqFold` for primer construction and thermodynamics, `MAFFT_jll` for alignment, or `FastaIO` for FASTA file I/O; see the installation notes on the home page for the full table.
 
 ## Oligos
 
