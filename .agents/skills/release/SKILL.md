@@ -24,5 +24,12 @@ entry without explicit user approval in the current session.
 6. Commit, tag and push per repository convention; the TagBot workflow is
    configured — register through the JuliaRegistrators GitHub app /
    GeneralRegistry PR rather than manual registry edits.
-7. Report: version, commit and tag, test/docs evidence, and any cross-package
+7. Confirm the versioned documentation was published: TagBot pushes the tag
+   with the `DOCUMENTER_KEY` SSH deploy key, so the tag push triggers CI and the
+   docs job deploys `vX.Y.Z/` to `gh-pages`, refreshing the `stable` symlink and
+   `versions.js` (`gh run list --workflow CI.yml` should show a `push vX.Y.Z`
+   run; `https://phlaster.github.io/DePPA.jl/stable/` must resolve). If the tag
+   run did not happen (e.g. the `DOCUMENTER_KEY` secret is missing), dispatch
+   it manually with `gh workflow run CI.yml --ref vX.Y.Z`.
+8. Report: version, commit and tag, test/docs evidence, and any cross-package
    follow-up for SeqFold.

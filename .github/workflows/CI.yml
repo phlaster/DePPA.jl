@@ -40,7 +40,7 @@ jobs:
       - uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-  
+
   docs:
     name: Documentation
     runs-on: ubuntu-latest
@@ -66,10 +66,13 @@ jobs:
       - uses: julia-actions/julia-docdeploy@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
       - name: Run doctests
         shell: julia --project=docs --color=yes {0}
         run: |
           using Documenter: DocMeta, doctest
           using DePPA
-          DocMeta.setdocmeta!(DePPA, :DocTestSetup, :(using DePPA); recursive=true)
+          DocMeta.setdocmeta!(
+              DePPA, :DocTestSetup, :(using DePPA); recursive=true
+          )
           doctest(DePPA)
