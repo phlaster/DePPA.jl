@@ -8,6 +8,14 @@ using Random
 
 Random.seed!(42)
 
+function _test_linear_quantile(xs, p)
+    sorted = sort(collect(xs))
+    h = (length(sorted) - 1) * p
+    lo = floor(Int, h) + 1
+    hi = ceil(Int, h) + 1
+    return sorted[lo] + (h - floor(h)) * (sorted[hi] - sorted[lo])
+end
+
 @testset "SeqFoldExt Tests" begin
 
     @testset "Complement and Reverse Complement" begin
@@ -133,8 +141,9 @@ Random.seed!(42)
 
     @testset "Melting Temperature (tm)" begin
         @test_throws ErrorException SeqFold.tm(GappedOligo("A-C"))
-        @test_throws ArgumentError SeqFold.tm(Oligo("ACGT"), Oligo("ACGT"), conf_int = 0.0)
-        @test_throws ArgumentError SeqFold.tm(Oligo("ACGT"), Oligo("ACGT"), conf_int = 1.5)
+        @test_throws ArgumentError SeqFold.tm(Oligo("ACGT"), Oligo("ACGT"), quantile_level = 0.0)
+        @test_throws ArgumentError SeqFold.tm(Oligo("ACGT"), Oligo("ACGT"), quantile_level = 1.5)
+        @test_throws ArgumentError SeqFold.tm(DegenOligo("ACGN"); quantile_level = 0.0)
         @test_throws DimensionMismatch SeqFold.tm(Oligo("ACGT"), Oligo("ACG"))
         @test_throws DimensionMismatch SeqFold.tm(DegenOligo("ACGN"), DegenOligo("ACG"); max_samples = 10)
         @test_throws ArgumentError SeqFold.tm(Oligo("ACGTACGT"), Oligo("ACGTACGT"); max_samples = 0)
@@ -159,7 +168,7 @@ Random.seed!(42)
         )
         @test tm_deg.mean isa Float64
         @test tm_deg.min <= tm_deg.mean <= tm_deg.max
-        @test length(tm_deg.conf) == 2
+        @test length(tm_deg.quantile) == 2
 
         # Self-complementary
         tm_self = SeqFold.tm(Oligo("ACGTACGT"))
@@ -176,9 +185,39 @@ Random.seed!(42)
         )
         observed_self_tm = SeqFold.tm(deg_self; conditions=:pcr)
         @test observed_self_tm.mean == round(sum(expected_self_tm) / length(expected_self_tm), digits=1)
-        @test observed_self_tm.min <= observed_self_tm.conf[1] <= observed_self_tm.conf[2] <= observed_self_tm.max
+        @test observed_self_tm.min <= observed_self_tm.quantile[1] <= observed_self_tm.quantile[2] <= observed_self_tm.max
         @test observed_self_tm.min ≈ minimum(expected_self_tm)
         @test observed_self_tm.max ≈ maximum(expected_self_tm)
+
+        # quantile is the central variant quantile interval, not a confidence interval of the mean
+        q_stats = SeqFold.tm(deg_self; conditions=:pcr, quantile_level=0.8)
+        alpha = (1 - 0.8) / 2
+        @test q_stats.quantile == (
+            round(_test_linear_quantile(expected_self_tm, alpha), digits=1),
+            round(_test_linear_quantile(expected_self_tm, 1 - alpha), digits=1),
+        )
+        q_full = SeqFold.tm(deg_self; conditions=:pcr, quantile_level=1.0)
+        @test q_full.quantile == (
+            round(minimum(expected_self_tm), digits=1),
+            round(maximum(expected_self_tm), digits=1),
+        )
+
+        # Full enumeration gives exact extrema; sampling gives estimates within them
+        deg_enum = DegenOligo("ACGNACGN")
+        enum_variants = [String(o) for o in nondegens(deg_enum)]
+        enum_complements = [String(SeqFold.complement(o)) for o in nondegens(deg_enum)]
+        enum_tms = SeqFold.tm_batch(enum_variants, enum_complements; conditions=:pcr)
+        full_stats = SeqFold.tm(deg_enum; conditions=:pcr, max_samples=100)
+        @test full_stats.min ≈ minimum(enum_tms)
+        @test full_stats.max ≈ maximum(enum_tms)
+        @test full_stats.quantile == (
+            round(_test_linear_quantile(enum_tms, (1 - 0.9) / 2), digits=1),
+            round(_test_linear_quantile(enum_tms, 1 - (1 - 0.9) / 2), digits=1),
+        )
+        sampled_stats = SeqFold.tm(deg_enum; conditions=:pcr, max_samples=2)
+        @test sampled_stats.min >= minimum(enum_tms) - eps()
+        @test sampled_stats.max <= maximum(enum_tms) + eps()
+        @test sampled_stats.min <= sampled_stats.quantile[1] <= sampled_stats.quantile[2] <= sampled_stats.max
 
         # Sampling path
         deg_large = DegenOligo("NNNNNNNN", "test_large")
@@ -259,8 +298,8 @@ Random.seed!(42)
 
         # Test internal hooks
         @test Primers._ext_revcomp(o) == SeqFold.revcomp(o)
-        @test Primers._ext_tm(o; max_samples = 100, conf_int = 0.8, conditions = :pcr) ==
-            SeqFold.tm(o; max_samples = 100, conf_int = 0.8, conditions = :pcr)
+        @test Primers._ext_tm(o; max_samples = 100, quantile_level = 0.8, conditions = :pcr) ==
+            SeqFold.tm(o; max_samples = 100, quantile_level = 0.8, conditions = :pcr)
         @test Primers._ext_dg(o; max_samples = 100, temp = 37.0) ==
             SeqFold.dg(o; max_samples = 100, temp = 37.0)
         @test Primers._ext_dg(o; max_samples = 100, temp = 37.0, conditions = :pcr) ==
@@ -272,7 +311,7 @@ Random.seed!(42)
         @test Primers._ext_gc_content(o) == SeqFold.gc_content(o)
 
         # Test Primer field accessors
-        tm_stats = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+        tm_stats = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
         p = Primer(
             msa,
             1:8,

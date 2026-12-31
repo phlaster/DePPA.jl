@@ -37,9 +37,9 @@ function _show_primer_common(io::IO, primer::AbstractPrimer)
         "  Melting temperature: ",
         round(primer.tm.mean, digits=1),
         "°C (",
-        round(primer.tm.conf[1], digits=1),
+        round(primer.tm.quantile[1], digits=1),
         "⋅",
-        round(primer.tm.conf[2], digits=1),
+        round(primer.tm.quantile[2], digits=1),
         "°C)",
     )
     println(io, "  Min ΔG: ", round(primer.dg, digits=2), " kcal/mol")

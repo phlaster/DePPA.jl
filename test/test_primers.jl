@@ -74,7 +74,7 @@ end
 
     @testset "Primer Struct & Base Methods" begin
         msa = MSA(["ACGTACGT", "ACGTACGT"])
-        tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+        tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
 
         # Test with Oligo consensus
         oligo_cons = Oligo("ACGTTGCA", "TestOligoPrimer")
@@ -210,8 +210,8 @@ end
         @test_throws ArgumentError construct_primers(msa; head_degen_pos = -1)
         @test_throws ArgumentError construct_primers(msa; tail_degen_pos = -1)
         @test_throws ArgumentError construct_primers(msa; max_samples = 0)
-        @test_throws ArgumentError construct_primers(msa; tm_conf_int = 0.0)
-        @test_throws ArgumentError construct_primers(msa; tm_conf_int = 1.1)
+        @test_throws ArgumentError construct_primers(msa; tm_quantile = 0.0)
+        @test_throws ArgumentError construct_primers(msa; tm_quantile = 1.1)
         @test_throws ArgumentError construct_primers(msa; dg_temp = NaN)
         @test_throws ArgumentError construct_primers(msa; dg_temp = Inf)
         @test_throws ArgumentError construct_primers(msa; dg_temp = 200.0)
@@ -234,6 +234,7 @@ end
         @test !isempty(primers_relaxed)
         @test eltype(primers_relaxed) == Union{Primer{Oligo},Primer{DegenOligo}}
         @test all(p -> p isa Union{Primer{Oligo},Primer{DegenOligo}}, primers_relaxed)
+        @test all(p -> last(p.tm.quantile) >= 55 && first(p.tm.quantile) <= 60, primers_relaxed)
 
         primers_strict = construct_primers(msa_1; offtarget_reject_threshold = 0.1)
         @test isempty(primers_strict)
@@ -295,9 +296,9 @@ end
         msa1 = MSA(["ACGTACGT", "ACGTACGT"])
         msa2 = MSA(["TGCATGCA", "TGCATGCA"])
 
-        tm1 = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
-        tm2 = (mean = 56.0, conf = (54.0, 58.0), min = 54.0, max = 58.0)
-        tm3 = (mean = 60.0, conf = (58.0, 62.0), min = 58.0, max = 62.0)
+        tm1 = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
+        tm2 = (mean = 56.0, quantile = (54.0, 58.0), min = 54.0, max = 58.0)
+        tm3 = (mean = 60.0, quantile = (58.0, 62.0), min = 58.0, max = 62.0)
 
         # Forwards
         f1 = Primer{DegenOligo}(msa1, 1:4, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
@@ -456,7 +457,7 @@ end
 
     @testset "Reannotation" begin
         msa = MSA(["ACGTACGT", "ACGTACGT"])
-        tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+        tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
 
         p1 = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT", "OldFwd"), 3, tm, -5.0, 0.5, 0.0)
         p2 = Primer{DegenOligo}(msa, 5:8, false, Oligo("TGCA", "OldRev"), 3, tm, -5.0, 0.5, 0.0)
@@ -654,8 +655,8 @@ end
 
     @testset "best_pairs Advanced" begin
         msa_sort = MSA(["ACGTACGTACGTACGTACGT", "ACGTACGTACGTACGTACGT"])
-        tm1 = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
-        tm2 = (mean = 56.0, conf = (54.0, 58.0), min = 54.0, max = 58.0)
+        tm1 = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
+        tm2 = (mean = 56.0, quantile = (54.0, 58.0), min = 54.0, max = 58.0)
         
         # 4 primers: 2 forward, 2 reverse
         f1 = Primer{DegenOligo}(msa_sort, 1:4, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
@@ -691,7 +692,7 @@ end
                 head_degen_pos = 20,
                 tail_degen_pos = 20,
             )
-            tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+            tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
             flank_f = Primer{DegenOligo}(msa_n, 40:45, true, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
             flank_r = Primer{DegenOligo}(msa_n, 75:80, false, Oligo("ACGTAC"), 3, tm, -5.0, 0.5, 0.0)
             flank = Amplicon(flank_f, flank_r)
@@ -793,7 +794,7 @@ end
 
     @testset "Nested PCR constructor" begin
         msa, blocks = _planted_nested_msa()
-        tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+        tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
         outer = Amplicon(Primer{DegenOligo}(msa, blocks.outer_fwd, true, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0), Primer{DegenOligo}(msa, blocks.outer_rev, false, Oligo("A"^20), 3, tm, -5.0, 0.5, 0.0))
         kw = (
             length_range = 20:20,

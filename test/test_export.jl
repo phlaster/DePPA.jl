@@ -5,7 +5,7 @@ using DePPA.Primers
 
 @testset "Evrogen Export" begin
     msa = MSA(["ACGTACGT", "ACGTACGT"])
-    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+    tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
 
     # Setup primers with different descriptions
     p1 = Primer{DegenOligo}(
@@ -133,7 +133,7 @@ end
 
 @testset "Evrogen Export Edge Cases" begin
     msa = MSA(["ACGTACGT", "ACGTACGT"])
-    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+    tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
 
     p_deg = Primer(msa, 1:5, true, DegenOligo("ACGYS", "MyDegen"), 3, tm, -5.0, 0.5, 0.0)
     p_adp = Primer{DegenOligo}(msa, 1:8, true, Oligo("ACGTACGT", "Adp"), 3, tm, -5.0, 0.5, 0.0, Oligo("GGG"))

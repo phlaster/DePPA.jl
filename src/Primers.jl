@@ -185,8 +185,13 @@ field remains the raw consensus (without adapter); `description(primer)` and
 Thermodynamic fields keep their existing meaning: `tm` and `gc` are computed from
 the consensus, while `dg` is computed from the adapter + consensus when an adapter
 is present (at `dg_temp`, using `dg_mode` for degenerate-variant aggregation),
-otherwise from the consensus alone. The aggregation mode and ionic conditions
-are not stored in the `Primer`; only the resulting `dg` scalar is stored.
+otherwise from the consensus alone. `tm` is a NamedTuple with `mean`, `quantile`,
+`min` and `max`; `tm.quantile` is the central quantile interval of the variant Tm
+distribution, not a confidence interval for the mean. For degenerate primers,
+`tm.min`/`tm.max` are exact extrema under full enumeration and estimated extrema
+(sampled variants plus min/max-GC probes) when sampling is triggered. The
+aggregation mode and ionic conditions are not stored in the `Primer`; only the
+resulting `dg` scalar is stored.
 
 See also [`AbstractPrimer`](@ref), [`construct_primers`](@ref).
 """
@@ -198,7 +203,7 @@ struct Primer{T} <: AbstractPrimer{T}
     tail_length::Int
     tm::@NamedTuple{
         mean::Float64,
-        conf::Tuple{Float64,Float64},
+        quantile::Tuple{Float64,Float64},
         min::Float64,
         max::Float64,
     }
@@ -296,7 +301,7 @@ conditions. Reference-condition ΔG is not automatically a PCR-buffer ΔG.
 - `is_forward::Bool=true`: Design a forward (`true`) or reverse (`false`) primer.
 - `tail_length::Int=3`: Length of the 3' tail region.
 - `max_samples::Int=1000`: Number of samples for Monte Carlo estimation of Tm and ΔG.
-- `tm_conf_int=0.8`: Confidence interval for Tm.
+- `tm_quantile=0.8`: Central quantile coverage for the variant Tm distribution (`(quantile(T, α), quantile(T, 1-α))`, `α=(1-tm_quantile)/2`), not a confidence interval for the mean.
 - `tm_conds=:pcr`: Thermodynamic conditions for Tm calculation.
 - `dg_temp=37.0`: Temperature for ΔG calculation (for both consensus and adapter-containing sequence).
 - `dg_conds=nothing`: Thermodynamic conditions for ΔG calculation. `nothing` (default) keeps SeqFold's 1 M NaCl reference; accepts a preset `Symbol`/`String` such as `:pcr` or `:std` (resolved as `MeltingConditions`, strand concentrations ignored) or a `SeqFold.FoldingConditions`/`SeqFold.MeltingConditions` instance. Mutually exclusive with `dg_salt`. Current Mg²⁺ folding support in SeqFold corrects hairpin loops only; stem/bulge/internal Mg²⁺ and direct dNTP/Tris folding effects are not validated.
@@ -333,7 +338,7 @@ function Primer(
     is_forward::Bool=true,
     tail_length::Int=3,
     max_samples::Int=1000,
-    tm_conf_int=0.8,
+    tm_quantile=0.8,
     tm_conds=:pcr,
     dg_temp=37.0,
     dg_conds=nothing,
@@ -364,7 +369,7 @@ function Primer(
     Tm = _ext_tm(
         underlying_oligo;
         max_samples=max_samples,
-        conf_int=tm_conf_int,
+        quantile_level=tm_quantile,
         conditions=tm_conds,
     )
     delta_G = _ext_dg(
@@ -739,12 +744,12 @@ Construct a list of candidate primers (both forward and reverse) from an MSA bas
 - `tail_degen_pos::Integer=0`: Maximum allowed degenerate positions in the 3' tail region.
 - `slack::Real=0.02`: Minimum frequency threshold for including a base in the degenerate consensus.
 - `gc_range::UnitRange{<:Integer}=40:60`: Allowed GC content percentage range.
-- `tm_range::UnitRange{<:Integer}=55:60`: Allowed melting temperature (Tm) range.
+- `tm_range::UnitRange{<:Integer}=55:60`: Allowed melting temperature (Tm) range. Candidates are rejected only when their central `Tm.quantile` interval does not overlap `tm_range`.
 - `min_delta_g::Real=-5.0`: Minimum allowed free energy (ΔG) at `dg_temp`.
 - `min_msadepth::Real=0.75`: Minimum sequence depth (coverage) required across the primer region.
 - `max_oligo_variants::Integer=100`: Maximum number of unique sequences the degenerate primer can represent.
 - `max_samples::Integer=5000`: Number of samples for Monte Carlo estimation of Tm and ΔG.
-- `tm_conf_int::Real=0.2`: Confidence interval for Tm.
+- `tm_quantile::Real=0.2`: Central quantile coverage for the variant Tm distribution used in `Tm.quantile` (`(quantile(T, α), quantile(T, 1-α))`, `α=(1-tm_quantile)/2`), not a confidence interval for the mean.
 - `tm_conds=:pcr`: Thermodynamic conditions for Tm calculation.
 - `dg_temp::Real=mean(tm_range)`: Temperature for ΔG calculation (for both consensus and adapter-containing sequence).
 - `dg_conds=nothing`: Thermodynamic conditions for ΔG calculation. `nothing` (default) keeps SeqFold's 1 M NaCl reference; accepts a preset `Symbol`/`String` such as `:pcr` or `:std` or a `SeqFold.FoldingConditions`/`SeqFold.MeltingConditions` instance. Mutually exclusive with `dg_salt`. Current Mg²⁺ folding support in SeqFold corrects hairpin loops only; stem/bulge/internal Mg²⁺ and direct dNTP/Tris folding effects are not validated.
@@ -777,7 +782,7 @@ function construct_primers(
     min_msadepth::Real = 0.75,
     max_oligo_variants::Integer = 100,
     max_samples::Integer = 5000,
-    tm_conf_int::Real = 0.2,
+    tm_quantile::Real = 0.2,
     tm_conds = :pcr,
     dg_temp::Real = mean(tm_range),
     dg_conds = nothing,
@@ -796,8 +801,8 @@ function construct_primers(
     head_degen_pos >= 0 || throw(ArgumentError("head_degen_pos must be non-negative"))
     tail_degen_pos >= 0 || throw(ArgumentError("tail_degen_pos must be non-negative"))
     max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
-    0 < tm_conf_int <= 1 ||
-        throw(ArgumentError("tm_conf_int must be in (0, 1]"))
+    0 < tm_quantile <= 1 ||
+        throw(ArgumentError("tm_quantile must be in (0, 1]"))
     isfinite(dg_temp) && -50 <= dg_temp <= 150 ||
         throw(ArgumentError("dg_temp must be finite and in [-50, 150] °C"))
     (isnothing(dg_conds) || isnothing(dg_salt)) ||
@@ -1031,10 +1036,10 @@ function construct_primers(
         Tm = _ext_tm(
             cons;
             max_samples=max_samples,
-            conf_int=tm_conf_int,
+            quantile_level=tm_quantile,
             conditions=tm_conds,
         )
-        (last(tm_range) < first(Tm.conf) || last(Tm.conf) < first(tm_range)) && return nothing
+        (last(tm_range) < first(Tm.quantile) || last(Tm.quantile) < first(tm_range)) && return nothing
 
         final_dg = dg_val
         adapter_to_add = nothing

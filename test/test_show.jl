@@ -113,7 +113,7 @@ end
 
 @testset "Show Methods for Primers" begin
     msa = MSA(["ACGTACGT", "ACGTACGT"])
-    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+    tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
 
     p = Primer(msa, 1:8, true, Oligo("ACGTTGCA", "TestPrimer"), 3, tm, -5.0, 0.5, 0.0)
     output_p = sprint(show, p)
@@ -157,7 +157,7 @@ end
 
 @testset "Show Vector of Primers" begin
     msa = MSA(["ACGTACGTACGTACGT", "ACGTACGTACGTACGT"])
-    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+    tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
 
     p1 = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0)
     p2 = Primer{DegenOligo}(msa, 5:8, true, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0)
@@ -190,8 +190,8 @@ end
 
 @testset "Show Vector of Amplicons" begin
     msa = MSA(["ACGTACGTACGTACGT", "ACGTACGTACGTACGT"])
-    tm1 = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
-    tm2 = (mean = 56.5, conf = (54.0, 58.0), min = 54.0, max = 58.0)
+    tm1 = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
+    tm2 = (mean = 56.5, quantile = (54.0, 58.0), min = 54.0, max = 58.0)
 
     p1 = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 3, tm1, -5.0, 0.5, 0.0)
     p2 = Primer{DegenOligo}(msa, 5:8, true, Oligo("ACGT"), 3, tm2, -5.0, 0.5, 0.0)
@@ -237,7 +237,7 @@ end
     import DePPA.Primers: _truncate_seq, _primer_seq_str
 
     msa = MSA(["ACGTACGT", "ACGTACGT"])
-    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+    tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
 
     # --- _truncate_seq ---
     @test _truncate_seq("ACGT", 10) == "ACGT"   # length <= w
@@ -321,7 +321,7 @@ end
     setMSAShowStyle!(:polymorf)
     setMSAconsensusShowType!(:degen)
     msa = MSA(["ACGT", "ACGT"])
-    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+    tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
 
     # Multibyte descriptions are truncated by characters, not bytes
     msa_utf = MSA([GappedOligo("ACGT", "é"^30), GappedOligo("ACGT", "é"^30)])
@@ -384,7 +384,7 @@ end
 
 @testset "Show Differential Primer Types" begin
     msa = MSA(["ACGTACGT", "ACGTACGT"])
-    tm = (mean = 55.0, conf = (53.0, 57.0), min = 53.0, max = 57.0)
+    tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
     p_fwd = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 3, tm, -5.0, 0.5, 0.0)
     p_rev = Primer{DegenOligo}(msa, 5:8, false, Oligo("TGCA"), 3, tm, -5.0, 0.5, 0.0)
     p_other_fwd = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGA"), 3, tm, -5.0, 0.5, 0.0)

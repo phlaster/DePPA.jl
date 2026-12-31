@@ -190,6 +190,20 @@ primer = Primer(alignment, 17:34; dg_mode = :ensemble)
 primers = construct_primers(alignment; dg_mode = :worstcase, min_delta_g = -8.0)
 ```
 
+### Tm Statistics for Degenerate Primers
+
+`SeqFold.tm` and `Primer.tm` return a NamedTuple with fields `mean`, `quantile`,
+`min` and `max`. `quantile` is the central quantile interval of the variant Tm
+distribution defined by `tm_quantile`/`quantile_level` (`(quantile(T, α),
+quantile(T, 1-α))`, `α=(1-quantile_level)/2`); it is not a confidence interval
+for the mean. For complete enumeration `min`/`max` are exact variant extrema;
+when `max_samples` triggers sampling they are estimated extrema over the sampled
+variants plus heuristic min-GC/max-GC probes (probes are excluded from
+`mean`/`quantile`), so they are not guaranteed absolute bounds. In
+`construct_primers`, `tm_range` is checked against the central `Tm.quantile`
+interval: a candidate is rejected only if that interval does not overlap
+`tm_range`.
+
 ### Designing Primers with Adapters
 
 You can automatically append 5' adapters (e.g., for multiplexing or sequencing platforms) to your primers using `setAdapters!`. Once set, `construct_primers` will automatically append them, recalculate $\Delta G$ at `dg_temp` for both the consensus and the full adapter-containing sequence, and discard candidates where the adapter worsens $\Delta G$ by more than `max_dg_drop` (default: 1.0 kcal/mol).

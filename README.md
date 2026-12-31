@@ -233,8 +233,8 @@ In Python REPL:
 # Define convenient wrapper
 >>> jl.seval('calc_tm(seq::String) = tm(DegenOligo(seq))')
 >>> result = jl.calc_tm("AGACYGACCGHGAAYTMGACCT")
->>> print(f"Mean Tm: {result.mean}, Confidence: {result.conf}")
-Mean Tm: 55.7, Confidence: (44.2, 65.6)
+>>> print(f"Mean Tm: {result.mean}, Quantile interval: {result.quantile}")
+Mean Tm: 55.7, Quantile interval: (44.2, 65.6)
 ```
 
 ## References

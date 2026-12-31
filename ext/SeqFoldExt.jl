@@ -159,23 +159,30 @@ function SeqFold.dg(
 end
 
 """
-    SeqFold.tm(oligo1::AbstractOligo, oligo2::AbstractOligo; conditions=:pcr, conf_int::Real=0.8, max_samples::Int=1000, kwargs...) -> NamedTuple
+    SeqFold.tm(oligo1::AbstractOligo, oligo2::AbstractOligo; conditions=:pcr, quantile_level::Real=0.8, max_samples::Int=1000, kwargs...) -> NamedTuple
 
 Calculate the melting temperature (Tm, °C) for the duplex formation of two [`AbstractOligo`](@ref) sequences.
 
 For degenerate oligomers, calculate the Tm by sampling or enumerating all unique non-degenerate
-variant pairs. Returns a `NamedTuple` containing the mean Tm, confidence interval, and absolute min/max bounds.
+variant pairs. Returns a `NamedTuple` containing the mean Tm, a central quantile interval of the
+variant Tm distribution, and min/max statistics.
 
 # Arguments
 - `oligo1::AbstractOligo`: The first DNA sequence.
 - `oligo2::AbstractOligo`: The second DNA sequence, must be the same length as `oligo1`.
 - `conditions=:pcr`: Buffer conditions specification (see `SeqFold.tm`).
-- `conf_int::Real=0.8`: Confidence interval for the Tm distribution (0.0, 1.0].
+- `quantile_level::Real=0.8`: Central quantile coverage in `(0, 1]` for the variant Tm
+distribution: bounds are `(quantile(T, α), quantile(T, 1-α))`, `α=(1-quantile_level)/2`.
+  This is a quantile interval of variants, not a confidence interval for the mean.
 - `max_samples::Int=1000`: Maximum number of variant pairs to sample if the total combinations exceed this limit.
 - `kwargs...`: Additional parameters to override preset conditions.
 
 # Returns
-- `NamedTuple`: `(mean=Float64, conf=Tuple{Float64, Float64}, min=Float64, max=Float64)`.
+- `NamedTuple`: `(mean=Float64, quantile=Tuple{Float64, Float64}, min=Float64, max=Float64)`.
+  `mean` and `quantile` describe the evaluated variants; for a single variant `quantile == (mean, mean)`.
+  With full enumeration `min`/`max` are exact extrema. When `max_samples` triggers sampling,
+  `min`/`max` are estimated extrema among the sampled variants plus heuristic min-GC/max-GC probe
+  pairs (probes are excluded from `mean`/`quantile`), so they are not guaranteed absolute bounds.
 
 See also [`SeqFold.tm`](@ref), [`SeqFold.dg`](@ref).
 """
@@ -184,12 +191,12 @@ function SeqFold.tm(
     oligo2::AbstractOligo; 
     
     conditions=:pcr,
-    conf_int::Real=0.8,
+    quantile_level::Real=0.8,
     max_samples::Int=1000,
     kwargs...
 )
     (hasgaps(oligo1) || hasgaps(oligo2)) && error("Melting temperature calculation not supported for gapped sequences")
-    !(0 < conf_int <= 1) && throw(ArgumentError("conf_int must be in range (0, 1]"))
+    !(0 < quantile_level <= 1) && throw(ArgumentError("quantile_level must be in range (0, 1]"))
     max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
 
     i = n_unique_oligos(oligo1)
@@ -199,7 +206,7 @@ function SeqFold.tm(
         mean_Tm = SeqFold.tm(String(oligo1), String(oligo2); conditions=conditions, kwargs...)
         return (
             mean = mean_Tm,
-            conf = (mean_Tm, mean_Tm),
+            quantile = (mean_Tm, mean_Tm),
             min = mean_Tm,
             max = mean_Tm
         )
@@ -238,20 +245,20 @@ function SeqFold.tm(
     end
 
     mean_Tm = mean(T)
-    alpha = (1 - conf_int) / 2
+    alpha = (1 - quantile_level) / 2
     low = quantile(T, alpha)
     high = quantile(T, 1 - alpha)
 
     return (
         mean = round(mean_Tm, digits=1),
-        conf = (round(low, digits=1), round(high, digits=1)),
+        quantile = (round(low, digits=1), round(high, digits=1)),
         min = Tm_min,
         max = Tm_max
     )
 end
 
 """
-    SeqFold.tm(oligo::AbstractOligo; conditions=:pcr, conf_int::Real=0.9, max_samples::Int=1000, kwargs...) -> NamedTuple
+    SeqFold.tm(oligo::AbstractOligo; conditions=:pcr, quantile_level::Real=0.9, max_samples::Int=1000, kwargs...) -> NamedTuple
 
 Calculate the melting temperature (Tm, °C) for the self-complementary duplex formation of an [`AbstractOligo`](@ref).
 
@@ -264,12 +271,12 @@ function SeqFold.tm(
     oligo::AbstractOligo;
 
     conditions=:pcr,
-    conf_int::Real=0.9,
+    quantile_level::Real=0.9,
     max_samples::Int=1000,
     kwargs...
 )
     hasgaps(oligo) && error("Melting temperature calculation not supported for gapped sequences")
-    !(0 < conf_int <= 1) && throw(ArgumentError("conf_int must be in range (0, 1]"))
+    !(0 < quantile_level <= 1) && throw(ArgumentError("quantile_level must be in range (0, 1]"))
     max_samples >= 1 || throw(ArgumentError("max_samples must be at least 1"))
 
     total_variants = n_unique_oligos(oligo)
@@ -280,7 +287,7 @@ function SeqFold.tm(
         )
         return (
             mean = mean_Tm,
-            conf = (mean_Tm, mean_Tm),
+            quantile = (mean_Tm, mean_Tm),
             min = mean_Tm,
             max = mean_Tm
         )
@@ -317,13 +324,13 @@ function SeqFold.tm(
     end
 
     mean_Tm = mean(T)
-    alpha = (1 - conf_int) / 2
+    alpha = (1 - quantile_level) / 2
     low = quantile(T, alpha)
     high = quantile(T, 1 - alpha)
 
     return (
         mean = round(mean_Tm, digits=1),
-        conf = (round(low, digits=1), round(high, digits=1)),
+        quantile = (round(low, digits=1), round(high, digits=1)),
         min = Tm_min,
         max = Tm_max
     )
@@ -437,15 +444,15 @@ function Primers._ext_revcomp(o::AbstractOligo)
 end
 
 """
-    Primers._ext_tm(oligo::AbstractOligo; max_samples, conf_int, conditions)
+    Primers._ext_tm(oligo::AbstractOligo; max_samples, quantile_level, conditions)
 
 Calculate the melting temperature (Tm) of an [`AbstractOligo`](@ref) using `SeqFold`.
 
 This is an internal extension hook used by the `Primers` module to dynamically load
 thermodynamic calculations without creating a hard dependency on `SeqFold`.
 """
-function Primers._ext_tm(oligo::AbstractOligo; max_samples, conf_int, conditions)
-    SeqFold.tm(oligo; max_samples=max_samples, conf_int=conf_int, conditions=conditions)
+function Primers._ext_tm(oligo::AbstractOligo; max_samples, quantile_level, conditions)
+    SeqFold.tm(oligo; max_samples=max_samples, quantile_level=quantile_level, conditions=conditions)
 end
 
 """
