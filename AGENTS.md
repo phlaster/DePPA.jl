@@ -144,6 +144,8 @@ minimum-version change before writing code.
   `fix/17-bug-name`). `dev` is the integration branch: merge feature branches
   into `dev` only after the verification gates pass. `master` receives no
   direct commits.
+- When work starts on an existing GitHub Project card, immediately move its
+  `Status` to `In Progress`; keep it there while the work is ongoing.
 - When a feature branch is merged into `dev` and pushed to `origin/dev`, close
   the corresponding GitHub Project card (move its `Status` to `Done` and close
   the issue when the work is complete).
