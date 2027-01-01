@@ -34,7 +34,7 @@ Order = [:type, :function]
 
 ## Primers
 
-The `Primers` module automates the design of degenerate PCR primers directly from an MSA. The [`construct_primers`](@ref) function performs multithreaded scanning of the alignment, evaluating candidates against strict thermodynamic, conservation, and specificity filters. Unlike traditional tools that evaluate a single consensus sequence, this module treats degenerate primers as statistical ensembles, calculating distributions for melting temperature ($T_m$), free energy ($\Delta G$), and GC content across all non-degenerate variants. Finally, [`best_pairs`](@ref) matches forward and reverse primers based on amplicon length and thermodynamic compatibility.
+The `Primers` module automates the design of degenerate PCR primers directly from an MSA. The [`construct_primers`](@ref) function performs multithreaded scanning of the alignment, evaluating candidates against strict thermodynamic, conservation, and specificity filters. Unlike traditional tools that evaluate a single consensus sequence, this module treats degenerate primers as statistical ensembles, calculating distributions for melting temperature ($T_m$), free energy ($\Delta G$), and GC content across all non-degenerate variants. Finally, [`best_pairs`](@ref) matches forward and reverse primers based on amplicon length and thermodynamic compatibility. The differential constructors ([`construct_differential_primers`](@ref), [`construct_differential_amplicons`](@ref), [`construct_nested_differential_primers`](@ref)) rank alternative pairs by sequence-compatibility heuristic scores — see [`DifferentialPrimer`](@ref) for the formula, its limits, and the validation plan coordinated with issue #45.
 
 ```@autodocs
 Modules = [DePPA.Primers]

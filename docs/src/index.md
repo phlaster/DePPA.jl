@@ -10,6 +10,7 @@
 - **MSA Analysis:** Efficient parsing of FASTA alignments, calculation of position-specific metrics (depth, determinacy), and generation of consensus sequences. Includes a customizable terminal viewer.
 - **Thermodynamic Primer Design:** Automated MSA scanning and multi-criteria filtering. Primers are evaluated based on the statistical distribution of $T_m$ and $\Delta G$ across their degenerate variants.
 - **Specificity Filtering:** Evaluates candidate primers against the input MSA to reject off-target binding sites, using a probabilistic threshold (`offtarget_reject_threshold`) for both forward and reverse complement matches.
+- **Differential Primer Design:** `construct_differential_primers`, `construct_differential_amplicons` and `construct_nested_differential_primers` score alternative pairs for preference of a chosen MSA subset over the remaining sequences. The binding/discrimination scores are sequence-compatibility heuristics (see below), not thermodynamic models of selective amplification.
 - **Lazy Extensions:** Core oligo/MSA data structures, sequence manipulation, MSA statistics and REPL display need no third-party packages — only the `Random` and `Statistics` standard libraries. Optional features are attached through Julia weak dependencies and loaded on demand: `SeqFold` for nearest-neighbor (NN) thermodynamics, `MAFFT_jll` for in-place alignment, `FastaIO` for FASTA file I/O and `ProgressMeter` for progress bars.
 
 ## Installation
@@ -301,6 +302,49 @@ julia> pseudoblast(alignment, "CAT", 0.7)
  PseudoBlastHit(76:78, :forward, 1.0)
  PseudoBlastHit(9:11, :reverse, 0.7333333333333334)
 ```
+
+### Differential binding/discrimination scores (heuristic)
+
+The differential constructors score each candidate primer by its *positional
+IUPAC match probability* against MSA rows: for an IUPAC code `c`, `p_c(b)`
+is the uniform probability `1 / |bases(c)|` for each base `b` in `c` (and
+`0` otherwise), and the match probability at a position is the dot product
+`sum_b p_{primer}(b) * p_{row}(b)` — e.g. `A` vs `R` gives `0.5`, `R` vs `Y`
+gives `0.0`, and `N` vs `A` gives `0.25`. A per-row binding score averages
+this over the primer positions (reverse primers compare the complemented row
+character in reverse order; a `-` gap contributes `0` while the denominator
+stays the primer length). `target_binding` and `cross_binding` average the
+per-row scores over the target and other row groups, and
+`discrimination = target_binding - cross_binding`. Reaction-level scores
+(`DifferentialAmplicon`) use the per-row bottleneck
+`min(forward_binding, reverse_binding)` averaged over the group; site and
+amplicon `discrimination` values are the minima over the relevant
+directions, sites and reactions. See [`DifferentialPrimer`](@ref) for the
+full definition.
+
+These are **sequence-compatibility heuristics, not thermodynamic binding
+models**: every position is weighted equally, and the scores do not model
+nearest-neighbor mismatch thermodynamics, 3'-end mismatch sensitivity,
+elongation efficiency, or PCR amplification probability or yield, and they do
+not depend on annealing temperature, salt, or polymerase. A `discrimination`
+of `0.8` means only that the mean compatibility score is `0.8` higher on the
+target group than on the other group on a `0`-to-`1` scale — it is **not**
+`80%` selective-amplification success or efficiency, and `min_binding` /
+`min_discrimination` are ranking/filter thresholds, not calibrated success
+probabilities.
+
+#### Validation plan
+
+Unit tests verify the arithmetic above only; no biological claim about
+selective amplification is made yet. Validation is planned jointly with
+[issue #45](https://github.com/phlaster/DePPA.jl/issues/45) (assay-level gold
+benchmark): curate independent MSA/assay datasets held out from threshold
+tuning, with experimental target/cross-group outcomes; check whether the
+scores rank and separate experimentally selective from non-selective designs
+(including false positives/negatives and 3'-end mismatch cases); report
+calibration against observed outcomes before interpreting any score as a
+probability; and only then consider a thermodynamic (nearest-neighbor
+mismatch) model or threshold recalibration.
 
 ### Exporting
 

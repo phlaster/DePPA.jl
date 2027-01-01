@@ -119,10 +119,50 @@ end
 """
     DifferentialPrimer{T,P<:AbstractPrimer{T}} <: AbstractPrimer{T}
 
-A primer reagent with selective affinity to a subset of MSA sequences. Wraps an
-underlying `Primer` and forwards the `AbstractPrimer` property interface
-(`msa`, `pos`, `is_forward`, `consensus`, `tm`, `dg`, `gc`, etc.) while carrying
-target/other row indices and binding/discrimination scores.
+A primer reagent designed to prefer a subset of MSA sequences over the
+remaining sequences. Wraps an underlying `Primer` and forwards the
+`AbstractPrimer` property interface (`msa`, `pos`, `is_forward`, `consensus`,
+`tm`, `dg`, `gc`, etc.) while carrying target/other row indices and
+binding/discrimination scores.
+
+# Fields
+- `primer`: the underlying `Primer`.
+- `target_indices`, `other_indices`: 1-based MSA row indices for the target
+  group and the remaining group.
+- `target_binding`, `cross_binding`: mean per-row binding scores on the
+  target and other groups respectively (see "Scoring" below).
+- `discrimination`: `target_binding - cross_binding`.
+
+# Scoring (heuristic)
+
+The scores are a *sequence-compatibility heuristic*, not a thermodynamic
+binding model. For an IUPAC code `c`, let `p_c(b)` be the uniform probability
+`1 / |bases(c)|` for each non-degenerate base `b` in `c` and `0` otherwise
+(bases ordered A, C, G, T). The positional match probability between a primer
+code `c1` and a row code `c2` is the dot product
+`sum_b p_{c1}(b) * p_{c2}(b)`: the probability that two independent uniform
+draws from the two IUPAC sets coincide. A per-row binding score averages this
+probability over the primer positions; for a reverse primer the row character
+is complemented first (`DNA_COMP_TABLE_DEG`) and positions are traversed in
+reverse, and a `-` gap in a row contributes `0` to the numerator while the
+primer length remains the denominator. Group scores average the per-row
+scores over the group's rows, so `target_binding` and `cross_binding` lie in
+`[0, 1]` and `discrimination` lies in `[-1, 1]`.
+
+Every position is weighted equally: the score does not model 3'-end mismatch
+sensitivity, nearest-neighbor mismatch thermodynamics, elongation efficiency,
+or PCR amplification probability or yield, and it does not depend on annealing
+temperature, salt, or polymerase. A `discrimination` of `0.8` therefore means
+only that the mean compatibility score is `0.8` higher on the target group
+than on the other group on this `0`-to-`1` scale; it is **not** an `80%`
+selective-amplification success or efficiency, and `min_binding` /
+`min_discrimination` thresholds are ranking/filter heuristics, not calibrated
+success probabilities.
+
+Synthetic unit tests verify this arithmetic only. Biological claims require
+validation on independent MSA/assay datasets coordinated with issue #45
+(https://github.com/phlaster/DePPA.jl/issues/45); the score is not yet
+validated as a predictor of experimental selectivity.
 """
 struct DifferentialPrimer{T<:Union{Oligo,DegenOligo},P<:AbstractPrimer{T}} <: AbstractPrimer{T}
     primer::P
@@ -1399,14 +1439,21 @@ end
 
 A design-time differential site: two alternative [`DifferentialPrimer`](@ref)
 reagents occupying the same or strongly overlapping MSA coordinates, with
-matching orientation, that selectively bind the chosen subset and the remaining
-sequences respectively. It is a site object rather than a PCR reaction.
+matching orientation, that are scored as preferring the chosen subset and the
+remaining sequences respectively. It is a site object rather than a PCR
+reaction.
 
 Fields:
 - `subset_primer`, `other_primer`: `DifferentialPrimer` alternatives carrying
   their underlying primer, target/other indices, binding and cross-binding
-  scores.
-- `discrimination`: minimum of the two target-over-cross binding advantages.
+  scores (see [`DifferentialPrimer`](@ref) for the scoring heuristic).
+- `discrimination`: `min(subset_primer.discrimination,
+  other_primer.discrimination)` — the smaller of the two target-over-cross
+  binding advantages, so the score is limited by the weaker direction.
+
+`discrimination` inherits the heuristic limits of [`DifferentialPrimer`](@ref):
+it is a difference of mean sequence-compatibility scores, not a probability of
+selective amplification in either direction.
 """
 struct DifferentialSite{S<:DifferentialPrimer,O<:DifferentialPrimer}
     subset_primer::S
@@ -1421,11 +1468,24 @@ A differential PCR design containing two alternative reactions:
 - `subset`: [`Amplicon`](@ref) for the chosen subset;
 - `other`: alternative `Amplicon` for the remaining sequences;
 - `forward_site`, `reverse_site`: the underlying [`DifferentialSite`](@ref)s.
+- `subset_binding`, `subset_cross_binding`: reaction-level binding scores of
+  the `subset` reaction on the subset and other groups respectively.
+- `other_binding`, `other_cross_binding`: the same for the `other` reaction
+  (target group first, cross group second).
 
 Reaction-level binding fields use the bottleneck score `min(forward_binding,
-reverse_binding)` per row and are computed for both alternative amplicons on
-both groups; `discrimination` is the minimum of the site-level and
-reaction-level advantages.
+reverse_binding)` per row, then average over the group's rows, using the
+per-row compatibility scores of [`DifferentialPrimer`](@ref). `discrimination`
+is `min(forward_site.discrimination, reverse_site.discrimination,
+subset_binding - subset_cross_binding, other_binding - other_cross_binding)`:
+the minimum over both sites and both reaction-level target-over-cross
+advantages.
+
+As with [`DifferentialPrimer`](@ref), these are sequence-compatibility
+heuristic scores — not nearest-neighbor mismatch thermodynamics, 3'-end
+mismatch sensitivity, elongation efficiency, or amplification probabilities.
+A value such as `0.8` is a difference of mean compatibility scores, not `80%`
+selective amplification.
 """
 struct DifferentialAmplicon{S<:Amplicon,O<:Amplicon,F<:DifferentialSite,R<:DifferentialSite} <: AbstractAmplicon
     subset::S
@@ -1444,6 +1504,11 @@ end
 
 A two-round nested differential design: an outer [`DifferentialAmplicon`](@ref)
 and an inner differential design lying inside its amplicon.
+
+No score is computed for the pair as a whole: `outer.discrimination` and
+`inner.discrimination` are the independent heuristic scores of each round
+(see [`DifferentialAmplicon`](@ref)). Nesting does not combine them into a
+joint selectivity or amplification probability.
 """
 struct NestedDifferentialAmplicon{O<:DifferentialAmplicon,I<:DifferentialAmplicon} <: AbstractNestedAmplicon
     outer::O
@@ -1506,12 +1571,18 @@ function _rebase_primer(msa::AbstractMSA, p::Primer{T}) where {T<:Union{Oligo,De
     )
 end
 
+# Positional IUPAC match probability: dot product of the two codes' uniform
+# base distributions (see the `DifferentialPrimer` docstring). Heuristic
+# sequence-compatibility score, not mismatch thermodynamics.
 @inline function _diff_match_prob(c1::Char, c2::Char)::Float64
     p1 = _iupac_probs(c1)
     p2 = _iupac_probs(c2)
     return p1[1] * p2[1] + p1[2] * p2[2] + p1[3] * p2[3] + p1[4] * p2[4]
 end
 
+# Mean positional match probability of `primer` against one MSA row over its
+# primer length. Reverse primers compare the complement of the row character
+# in reverse position order; row gaps contribute 0 to the numerator.
 function _diff_row_binding(primer::AbstractPrimer, row::AbstractString)::Float64
     pseq = String(primer.consensus)
     n = length(pseq)
@@ -1531,6 +1602,7 @@ function _diff_row_binding(primer::AbstractPrimer, row::AbstractString)::Float64
     return total / n
 end
 
+# Mean `_diff_row_binding` over the rows in `indices` (0.0 if empty).
 function _diff_group_binding(
     primer::AbstractPrimer,
     rows::Vector{String},
@@ -1544,6 +1616,8 @@ function _diff_group_binding(
     return total / length(indices)
 end
 
+# Mean per-row bottleneck `min(forward_binding, reverse_binding)` over the
+# rows in `indices` (0.0 if empty).
 function _diff_pair_group_binding(
     amplicon::Amplicon,
     rows::Vector{String},
@@ -1583,8 +1657,8 @@ end
     construct_differential_primers(msa::AbstractMSA, subset; kwargs...) -> Vector{DifferentialSite}
 
 Find pairs of alternative primers at the same or strongly overlapping MSA
-coordinates that preferentially bind the selected `subset` versus the remaining
-sequences.
+coordinates that are scored as preferring the selected `subset` versus the
+remaining sequences.
 
 `subset` is a vector of 1-based sequence indices or a `Bool` mask; it must be
 non-empty and must not cover all sequences.
@@ -1594,7 +1668,8 @@ Differential-specific keyword arguments:
 - `max_length_diff::Integer=3`: maximum allowed primer length difference.
 - `max_tm_diff::Real=4.0`, `max_dg_diff::Real=2.0`, `max_gc_diff::Real=0.1`: maximum
   thermodynamic/GC differences between the two alternative primers.
-- `min_binding::Real=0.75`: minimum mean target binding identity for each primer.
+- `min_binding::Real=0.75`: minimum mean target binding score for each primer
+  (see "Scoring" below).
 - `min_discrimination::Real=0.05`: minimum target-minus-cross binding advantage
   required in both directions.
 - `min_exclusive_positions::Integer=1`: minimum number of overlapping columns where
@@ -1604,6 +1679,20 @@ Differential-specific keyword arguments:
 - `subset_construct_kwargs`, `other_construct_kwargs`: `NamedTuple` overrides for
   `construct_primers` when building subset/other candidates; shared `construct_primers`
   keywords may be passed directly as keyword arguments.
+
+# Scoring
+
+Each returned [`DifferentialSite`](@ref) carries the heuristic
+sequence-compatibility scores of [`DifferentialPrimer`](@ref): per-primer
+`target_binding` / `cross_binding` are group means of per-row positional IUPAC
+match probabilities, and `discrimination` is their difference (the site score
+is the minimum of the two directions' differences). `min_binding` and
+`min_discrimination` are thresholds on these scores, not calibrated
+amplification-success probabilities; the scores do not model nearest-neighbor
+mismatch thermodynamics, 3'-end mismatch sensitivity, or elongation efficiency.
+`sortby=:discrimination` ranks by this heuristic advantage, not by an
+expected success rate. Validation on independent MSA/assay datasets is
+planned with issue #45 (https://github.com/phlaster/DePPA.jl/issues/45).
 
 See also [`DifferentialSite`](@ref), [`construct_differential_amplicons`](@ref),
 [`construct_nested_differential_primers`](@ref).
@@ -1714,6 +1803,20 @@ Keyword arguments: `amplicon_len::AbstractRange{<:Integer}=0:9999`,
 `sortby::Symbol=:discrimination` (`:discrimination`, `:tm_diff`, `:amplicon`,
 `:startpos`). For the `MSA`+`subset` convenience form, `site_kwargs` is forwarded to
 [`construct_differential_primers`](@ref).
+
+# Scoring (heuristic)
+
+Reaction-level `*_binding` / `*_cross_binding` fields are per-row bottleneck
+scores `min(forward, reverse)` averaged over each group, and each returned
+[`DifferentialAmplicon`](@ref) `discrimination` is the minimum of the two site
+scores and the two reaction-level target-over-cross advantages. These are the
+same sequence-compatibility heuristic scores as [`DifferentialPrimer`](@ref):
+they do not model nearest-neighbor mismatch thermodynamics, 3'-end mismatch
+sensitivity, elongation efficiency, or amplification probability, and
+`min_binding` / `min_discrimination` are ranking/filter thresholds, not
+calibrated success probabilities. Validation on independent MSA/assay
+datasets is planned with issue #45
+(https://github.com/phlaster/DePPA.jl/issues/45).
 """
 function construct_differential_amplicons(
     sites::AbstractVector{<:DifferentialSite};
@@ -1821,6 +1924,14 @@ and matching inner differential pairs that lie inside the outer amplicon with
 Keyword arguments: `inner_margin::Integer=3`, `max_outer_pairs::Integer=5`,
 `sortby::Symbol=:discrimination`, `site_kwargs::NamedTuple=(;)`,
 `outer_pair_kwargs::NamedTuple=(;)`, `inner_pair_kwargs::NamedTuple=(;)`.
+
+`sortby` is forwarded to both rounds' `construct_differential_amplicons`
+calls. No new score is computed: each returned
+[`NestedDifferentialAmplicon`](@ref) carries the independent heuristic
+`discrimination` scores of its outer and inner [`DifferentialAmplicon`](@ref)s
+(see [`DifferentialPrimer`](@ref) for the scoring heuristic and its limits).
+Combining the two rounds into a joint selectivity or amplification probability
+is not supported by the score.
 """
 function construct_nested_differential_primers(
     msa::AbstractMSA,

@@ -1037,5 +1037,90 @@ end
         @test_throws ArgumentError construct_nested_differential_primers(
             msa, [1, 2]; max_outer_pairs = 0, site_kwargs = kw,
         )
+        # `discrimination` is the target-minus-cross advantage, and a site
+        # score is the weaker of the two directions (heuristic, not a
+        # probability — see the DifferentialPrimer docstring).
+        for s in sites
+            for dp in (s.subset_primer, s.other_primer)
+                @test isapprox(
+                    dp.discrimination, dp.target_binding - dp.cross_binding; atol = 1e-12,
+                )
+                @test 0.0 <= dp.target_binding <= 1.0
+                @test 0.0 <= dp.cross_binding <= 1.0
+            end
+            @test isapprox(
+                s.discrimination,
+                min(s.subset_primer.discrimination, s.other_primer.discrimination);
+                atol = 1e-12,
+            )
+        end
+    end
+
+    @testset "Differential binding score computation (heuristic)" begin
+        # Deterministic small case for the positional IUPAC match-probability
+        # arithmetic behind DifferentialPrimer scores. These tests verify the
+        # formula only; they do not validate biological selectivity.
+        P = DePPA.Primers
+        tm = (mean = 55.0, quantile = (53.0, 57.0), min = 53.0, max = 57.0)
+        rows = ["ACGT", "ACCT", "AC-G", "ACNA", "AAGT"]
+        msa = MSA(rows)
+        fwd = Primer{DegenOligo}(msa, 1:4, true, Oligo("ACGT"), 0, tm, -5.0, 0.5, 0.0)
+        degen = Primer{DegenOligo}(msa, 1:4, true, DegenOligo("ANNT"), 0, tm, -5.0, 0.5, 0.0)
+        rev = Primer{DegenOligo}(msa, 1:4, false, DegenOligo("ACTT"), 0, tm, -5.0, 0.5, 0.0)
+
+        # Positional match probability: dot product of uniform IUPAC base
+        # distributions (A,C,G,T order).
+        @test P._diff_match_prob('A', 'A') == 1.0
+        @test P._diff_match_prob('A', 'R') == 0.5   # R = {A, G}
+        @test P._diff_match_prob('R', 'R') == 0.5
+        @test P._diff_match_prob('R', 'Y') == 0.0   # disjoint sets {A,G} / {C,T}
+        @test P._diff_match_prob('N', 'A') == 0.25
+        @test P._diff_match_prob('N', 'N') == 0.25
+        @test P._diff_match_prob('C', 'S') == 0.5   # S = {C, G}
+
+        # Reverse primers compare the complement of the row character.
+        @test P._diff_complement_char('A') == 'T'
+        @test P._diff_complement_char('C') == 'G'
+        @test P._diff_complement_char('R') == 'Y'
+        @test P._diff_complement_char('N') == 'N'
+
+        # Forward per-row binding: mean over positions, gaps contribute 0
+        # to the numerator but the denominator stays the primer length.
+        @test P._diff_row_binding(fwd, rows[1]) == 1.0
+        @test P._diff_row_binding(fwd, rows[2]) == 0.75
+        @test P._diff_row_binding(fwd, rows[3]) == 0.5  # A, C match; gap scores 0; G vs T mismatches
+        @test P._diff_row_binding(fwd, rows[4]) == 0.5625
+        # Degenerate primer: N matches any single base with probability 1/4.
+        @test P._diff_row_binding(degen, rows[1]) == 0.625
+        @test P._diff_row_binding(degen, rows[4]) == 0.375
+        # Reverse per-row binding: ACTT is the reverse complement of AAGT.
+        @test P._diff_row_binding(rev, rows[5]) == 1.0
+        @test P._diff_row_binding(rev, rows[1]) == 0.75
+        @test P._diff_row_binding(rev, rows[2]) == 0.5
+        @test_throws ArgumentError P._diff_row_binding(
+            Primer{DegenOligo}(msa, 1:3, true, Oligo("ACGT"), 0, tm, -5.0, 0.5, 0.0),
+            rows[1],
+        )
+
+        # Group binding averages per-row scores over the group's indices.
+        @test P._diff_group_binding(fwd, rows, [1, 2]) == 0.875
+        @test P._diff_group_binding(fwd, rows, [3, 4]) == 0.53125
+        @test P._diff_group_binding(fwd, rows, Int[]) == 0.0
+
+        # Pair binding uses the per-row bottleneck min(forward, reverse).
+        amp = Amplicon(fwd, rev)
+        @test P._diff_pair_group_binding(amp, rows, [1]) == 0.75
+        @test P._diff_pair_group_binding(amp, rows, [5]) == 0.75
+        @test P._diff_pair_group_binding(amp, rows, [2]) == 0.5
+
+        # Target-vs-cross advantage: discrimination is a difference of mean
+        # compatibility scores (0.25 here), not a success probability.
+        target = P._diff_group_binding(fwd, rows, [1])
+        cross = P._diff_group_binding(fwd, rows, [2])
+        d = DifferentialPrimer(fwd, [1], [2], target, cross, target - cross)
+        @test d.target_binding == 1.0
+        @test d.cross_binding == 0.75
+        @test d.discrimination == 0.25
+        @test d.discrimination == d.target_binding - d.cross_binding
     end
 end

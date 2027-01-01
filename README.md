@@ -227,6 +227,52 @@ reagents sharing base name, sequence and scale are emitted once with a warning;
 name collisions between different reagents get `_2`, `_3`, ... suffixes with a
 warning.
 
+## Differential primers: heuristic binding/discrimination scores
+
+`construct_differential_primers`, `construct_differential_amplicons` and
+`construct_nested_differential_primers` design alternative primer pairs that
+are scored as preferring a chosen subset of MSA sequences over the remaining
+sequences. The `target_binding`, `cross_binding` and `discrimination` fields
+on `DifferentialPrimer`, `DifferentialSite` and `DifferentialAmplicon` are
+**sequence-compatibility heuristics, not thermodynamic binding models**.
+
+For an IUPAC code `c`, let `p_c(b)` be the uniform probability
+`1 / |bases(c)|` for each base `b` in `c` and `0` otherwise. The positional
+match probability between primer code `c1` and row code `c2` is the dot
+product `sum_b p_{c1}(b) * p_{c2}(b)` — for example `A` vs `R` (`{A, G}`)
+gives `0.5`, `R` vs `Y` (`{C, T}`) gives `0.0`, and `N` vs `A` gives `0.25`.
+A per-row binding score averages this over the primer positions (reverse
+primers compare the complemented row character in reverse order; a `-` gap in
+a row contributes `0` while the denominator stays the primer length). Group
+scores average per-row scores over a group's rows, and
+`discrimination = target_binding - cross_binding`. Reaction-level scores use
+the per-row bottleneck `min(forward_binding, reverse_binding)` averaged over
+the group; site and amplicon `discrimination` values are the minima over the
+relevant directions/sites/reactions.
+
+Every position is weighted equally. The score does **not** model nearest-
+neighbor mismatch thermodynamics, 3'-end mismatch sensitivity, elongation
+efficiency, or PCR amplification probability or yield, and it does not depend
+on annealing temperature, salt, or polymerase. In particular, a
+`discrimination` of `0.8` means the mean compatibility score is `0.8` higher
+on the target group than on the other group on a `0`-to-`1` scale; it is
+**not** `80%` selective-amplification success or efficiency, and
+`min_binding` / `min_discrimination` thresholds are ranking/filter heuristics,
+not calibrated success probabilities.
+
+### Validation plan
+
+Synthetic unit tests only verify the arithmetic above. No biological claim
+about selective amplification is made yet. Validation is planned jointly with
+[issue #45](https://github.com/phlaster/DePPA.jl/issues/45) (assay-level gold
+benchmark): curate independent MSA/assay datasets — held out from any
+threshold tuning — with experimental target/cross-group outcomes; evaluate
+whether binding/discrimination scores rank and separate experimentally
+selective from non-selective designs (including false positives/negatives
+and 3'-end mismatch cases); report calibration against observed outcomes
+before interpreting any score as a probability; and only then consider a
+thermodynamic (nearest-neighbor mismatch) model or threshold recalibration.
+
 ## Python Integration
 
 `DePPA.jl` can be seamlessly integrated into Python bioinformatics pipelines using [`juliacall`](https://pypi.org/project/juliacall/).
