@@ -87,14 +87,7 @@ While several tools exist for PCR primer design, they fundamentally differ in th
 
 `DePPA.jl` is designed to be highly interactive directly from the Julia REPL. It features rich, color-coded terminal output for alignments and primers.
 
-> **Core functionality has no third-party requirements.** The only Julia-level dependencies of `DePPA` are the standard libraries `Random` and `Statistics`; oligo/MSA types, sequence manipulation, MSA statistics and REPL display work without any extra package.
->
-> Everything else is an optional weak dependency, loaded only when you load it:
->
-> * **`SeqFold`** — required for `construct_primers`, `Primer` thermodynamics and scoring, `pseudoblast`, the `SeqFold` methods on oligos (`SeqFold.tm`, `SeqFold.dg`, `SeqFold.gc_content`, `SeqFold.revcomp`, `SeqFold.complement`) and `unfolded_proportion`. Without it these calls throw an error asking to `using SeqFold`.
-> * **`MAFFT_jll`** — required for in-place alignment with `MSA(...; mafft=true)`. Without it alignment throws an error asking to `using MAFFT_jll`.
-> * **`FastaIO`** — required for reading FASTA files (`MSA(path)`) and for `MAFFT_jll` alignment of a FASTA file; constructing an `MSA` from strings or oligomers works without it.
-> * **`ProgressMeter`** — optional progress bars for primer construction and bootstrap calculations; without it the same computations run without progress bars.
+> **Core functionality has no third-party requirements.** DePPA depends only on the Julia standard libraries `Random` and `Statistics`. Optional features are loaded through weak dependencies and can be installed as needed: `SeqFold` for thermodynamics and primer design, `MAFFT_jll` for alignment, `FastaIO` for FASTA file I/O, and `ProgressMeter` for progress bars. See the [documentation](https://phlaster.github.io/DePPA.jl/stable/) for details.
 
 ```julia
 julia> using Pkg
@@ -219,59 +212,7 @@ julia> export_evrogen("primers.txt", [a1, a2], scale=0.02)
 "primers.txt"
 ```
 
-Nested, differential and nested-differential amplicons can also be exported
-directly (or in mixed `AbstractAmplicon` vectors). They are flattened in the
-order outer→inner, subset→other, nested-differential outer subset→outer other→
-inner subset→inner other, with forward before reverse per reaction. Identical
-reagents sharing base name, sequence and scale are emitted once with a warning;
-name collisions between different reagents get `_2`, `_3`, ... suffixes with a
-warning.
-
-## Differential primers: heuristic binding/discrimination scores
-
-`construct_differential_primers`, `construct_differential_amplicons` and
-`construct_nested_differential_primers` design alternative primer pairs that
-are scored as preferring a chosen subset of MSA sequences over the remaining
-sequences. The `target_binding`, `cross_binding` and `discrimination` fields
-on `DifferentialPrimer`, `DifferentialSite` and `DifferentialAmplicon` are
-**sequence-compatibility heuristics, not thermodynamic binding models**.
-
-For an IUPAC code `c`, let `p_c(b)` be the uniform probability
-`1 / |bases(c)|` for each base `b` in `c` and `0` otherwise. The positional
-match probability between primer code `c1` and row code `c2` is the dot
-product `sum_b p_{c1}(b) * p_{c2}(b)` — for example `A` vs `R` (`{A, G}`)
-gives `0.5`, `R` vs `Y` (`{C, T}`) gives `0.0`, and `N` vs `A` gives `0.25`.
-A per-row binding score averages this over the primer positions (reverse
-primers compare the complemented row character in reverse order; a `-` gap in
-a row contributes `0` while the denominator stays the primer length). Group
-scores average per-row scores over a group's rows, and
-`discrimination = target_binding - cross_binding`. Reaction-level scores use
-the per-row bottleneck `min(forward_binding, reverse_binding)` averaged over
-the group; site and amplicon `discrimination` values are the minima over the
-relevant directions/sites/reactions.
-
-Every position is weighted equally. The score does **not** model nearest-
-neighbor mismatch thermodynamics, 3'-end mismatch sensitivity, elongation
-efficiency, or PCR amplification probability or yield, and it does not depend
-on annealing temperature, salt, or polymerase. In particular, a
-`discrimination` of `0.8` means the mean compatibility score is `0.8` higher
-on the target group than on the other group on a `0`-to-`1` scale; it is
-**not** `80%` selective-amplification success or efficiency, and
-`min_binding` / `min_discrimination` thresholds are ranking/filter heuristics,
-not calibrated success probabilities.
-
-### Validation plan
-
-Synthetic unit tests only verify the arithmetic above. No biological claim
-about selective amplification is made yet. Validation is planned jointly with
-[issue #45](https://github.com/phlaster/DePPA.jl/issues/45) (assay-level gold
-benchmark): curate independent MSA/assay datasets — held out from any
-threshold tuning — with experimental target/cross-group outcomes; evaluate
-whether binding/discrimination scores rank and separate experimentally
-selective from non-selective designs (including false positives/negatives
-and 3'-end mismatch cases); report calibration against observed outcomes
-before interpreting any score as a probability; and only then consider a
-thermodynamic (nearest-neighbor mismatch) model or threshold recalibration.
+For nested and differential amplicon export behavior, see the [documentation](https://phlaster.github.io/DePPA.jl/stable/).
 
 ## Python Integration
 
