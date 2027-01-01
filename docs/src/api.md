@@ -24,7 +24,7 @@ Order = [:type, :function]
 
 ## Alignments
 
-The `Alignments` module is dedicated to the construction, visualization, and statistical analysis of Multiple Sequence Alignments (MSAs). Central to this module is the [`MSA`](@ref) type, which precomputes base frequencies and supports bootstrap resampling for robust consensus generation. Using [`MSAView`](@ref), users can subset alignments into submatrices of rows and columns with $O(1)$ memory overhead, facilitating efficient analysis of large metagenomic datasets. The module also provides functions to calculate position-specific metrics like depth and determinacy, generate consensus sequences, and filter out poorly aligned regions.
+The `Alignments` module is dedicated to the construction, visualization, and statistical analysis of Multiple Sequence Alignments (MSAs). Central to this module is the [`MSA`](@ref) type, which precomputes base frequencies and supports bootstrap resampling for robust consensus generation. [`get_base_count`](@ref) and [`get_base_var`](@ref) expose those caches zero-copy — the unindexed `MSA` call returns the internal matrix itself and indexed/`MSAView` calls return views into the root cache — so mutating a result mutates the cache in place (see their docstrings for the full ownership, mutability and thread-safety contract). Using [`MSAView`](@ref), users can subset alignments into submatrices of rows and columns with $O(1)$ memory overhead, facilitating efficient analysis of large metagenomic datasets. The module also provides functions to calculate position-specific metrics like depth and determinacy, generate consensus sequences, and filter out poorly aligned regions.
 
 ```@autodocs
 Modules = [DePPA.Alignments]

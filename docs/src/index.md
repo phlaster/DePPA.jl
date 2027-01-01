@@ -84,6 +84,31 @@ MSA with 5 sequences of length 86:
    1        ·         ·         ·         ·         ⌢         ·         ·         ·    86
 ```
 
+### MSA base counts and variances: cached, zero-copy access
+
+[`MSA`](@ref) precomputes per-position base frequencies (`base_count`) and
+bootstrap variances (`base_var`) once, at construction, from the sequences.
+[`get_base_count`](@ref) and [`get_base_var`](@ref) return those caches
+**zero-copy, without a copy or a read-only wrapper**:
+
+- On an `MSA`, the unindexed call returns the internal cache matrix itself;
+  `get_base_count(msa, pos)` and `get_base_count(msa, interval)` return views
+  (`@view` `SubArray`s) into it.
+- On a full-height [`MSAView`](@ref) (row-sliced views throw `ArgumentError`),
+  every form — including the unindexed call — returns a view into the *root*
+  `MSA`'s cache, offset by the view's columns. A view owns no cache of its own.
+
+Treat the results as borrowed. Mutating a returned array or view mutates the
+cache in place; it is never recomputed or invalidated, so subsequent
+statistics (`msadepth`, `msadet`, consensus, `dry_msa`, primer construction)
+will use the altered values while `getsequence` still returns the original
+sequences — and a write through a view is visible through the root and all
+other views sharing that column. Use `copy(...)` when you need an independent
+array to mutate or retain. The accessors have no locking: concurrent
+read-only use is safe only while nobody mutates the cache, and a write racing
+a read or another write is a data race. `MSA(msav)` materializes a fresh
+`MSA` with recomputed caches and is independent of the root.
+
 ### Main method
 
 Now we generate candidate primers. The `construct_primers` function scans the alignment and returns a single vector containing both forward and reverse primers, filtering candidates based on GC content, $T_m$, $\Delta G$ distributions, and specificity (off-target binding within the MSA). The custom `Base.show` method provides a histogram of primer distribution across the alignment.

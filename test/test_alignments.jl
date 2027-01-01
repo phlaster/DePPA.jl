@@ -451,4 +451,81 @@ using Random
         mat_override = MSA(view_boot; bootstrap = 5, seed = 456)
         @test mat_override.seed == 456
     end
+
+    @testset "get_base_count / get_base_var view contract" begin
+        # Unindexed MSA calls return the internal cache itself (===), not a copy.
+        msa = MSA(["ACGT", "TGCA"])
+        @test get_base_count(msa) === msa.base_count
+        @test get_base_count(msa) isa Matrix{Float64}
+        @test get_base_var(msa) === msa.base_var
+        @test get_base_var(msa) isa Matrix{Float64}
+
+        # Indexed MSA calls return SubArray views whose parent is the cache.
+        @test get_base_count(msa, 1) isa SubArray
+        @test parent(get_base_count(msa, 1)) === msa.base_count
+        @test get_base_count(msa, 1:2) isa SubArray
+        @test parent(get_base_count(msa, 1:2)) === msa.base_count
+        @test get_base_var(msa, 1) isa SubArray
+        @test parent(get_base_var(msa, 1)) === msa.base_var
+        @test parent(get_base_var(msa, 2:3)) === msa.base_var
+
+        # Empty MSA: unindexed call still returns its own (empty) cache.
+        empty_msa = MSA(String[])
+        @test size(get_base_count(empty_msa)) == (4, 0)
+        @test get_base_count(empty_msa) === empty_msa.base_count
+        @test get_base_var(empty_msa) === empty_msa.base_var
+
+        # MSAView: every form is a view into the ROOT cache (never the root
+        # matrix itself), offset by the view's columns.
+        view = msa[:, 2:3]
+        @test get_base_count(view) isa SubArray
+        @test get_base_count(view) !== msa.base_count
+        @test parent(get_base_count(view)) === msa.base_count
+        @test parent(get_base_count(view, 1)) === msa.base_count
+        @test parent(get_base_count(view, 1:2)) === msa.base_count
+        @test parent(get_base_var(view)) === msa.base_var
+        @test parent(get_base_var(view, 1)) === msa.base_var
+        @test parent(get_base_var(view, 1:2)) === msa.base_var
+        # Even a full-width view goes through the interval (view) path.
+        @test get_base_count(msa[:, :]) !== msa.base_count
+        @test parent(get_base_count(msa[:, :])) === msa.base_count
+
+        # copy() isolates: mutating the copy leaves the cache untouched.
+        isolated = MSA(["ACGT", "TGCA"])
+        counts_copy = copy(get_base_count(isolated, 1))
+        counts_copy[1] = 99.0
+        @test get_base_count(isolated, 1)[1] == 0.5
+        whole_copy = copy(get_base_count(isolated))
+        whole_copy[1, 1] = 99.0
+        @test get_base_count(isolated)[1, 1] == 0.5
+        var_copy = copy(get_base_var(isolated, 1))
+        var_copy[1] = 99.0
+        @test get_base_var(isolated, 1)[1] == 0.0
+
+        # Documented mutation consequence: writing through an MSA view
+        # mutates the cache in place. Derived statistics observe the altered
+        # value, while the underlying sequences are unchanged.
+        mutated = MSA(["ACGT", "TGCA"])
+        get_base_count(mutated, 1)[1] = 1.0
+        @test get_base_count(mutated)[1, 1] == 1.0
+        @test msadepth(mutated, 1) == 1.0
+        @test String(getsequence(mutated, 1)) == "ACGT"
+
+        # Writing through an MSAView mutates the root cache, visible via the
+        # root and via another view sharing the column.
+        shared = MSA(["ACGT", "TGCA"])
+        get_base_count(shared[:, 2:3], 1)[1] = 0.75
+        @test get_base_count(shared, 2)[1] == 0.75
+        @test get_base_count(shared[:, 2:3], 1)[1] == 0.75
+        @test get_base_count(shared[:, 2:2], 1)[1] == 0.75
+        get_base_var(shared[:, 3:3], 1)[2] = 0.25
+        @test get_base_var(shared, 3)[2] == 0.25
+
+        # Materializing a view recomputes fresh caches: independent of root.
+        source = MSA(["ACGT", "TGCA"])
+        materialized = MSA(source[:, 2:3])
+        @test get_base_count(materialized) !== source.base_count
+        get_base_count(materialized, 1)[1] = 99.0
+        @test get_base_count(source, 2)[1] == 0.0
+    end
 end

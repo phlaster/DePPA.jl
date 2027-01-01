@@ -107,6 +107,15 @@ abstract type AbstractMSA end
 
 A concrete Multiple Sequence Alignment type. Stores sequences, precomputed base
 frequencies/variances, bootstrap count, and the seed used for bootstrap resampling.
+
+The precomputed `base_count` and `base_var` matrices are cached once at
+construction, from the sequences, and are never recomputed or invalidated.
+[`get_base_count`](@ref) and [`get_base_var`](@ref) expose those caches
+zero-copy (see their docstrings for the ownership/mutability contract):
+mutating a returned array or view mutates the cache in place, desynchronizing
+it from `seqs`, and no later call detects or repairs that. Use `copy(...)`
+when an independent result is needed. Internal algorithms treat the caches
+as read-only.
 """
 struct MSA <: AbstractMSA
     seqs::Vector{GappedOligo}
@@ -140,6 +149,14 @@ end
 
 A lightweight view into an [`MSA`](@ref), representing a submatrix of rows and columns.
 Row ranges and column ranges are validated against the parent dimensions on construction.
+
+An `MSAView` owns no base-count/variance cache of its own: [`get_base_count`](@ref)
+and [`get_base_var`](@ref) on a full-height view return views into the root
+`MSA`'s cached matrices, offset by the view's columns. Mutating such a view
+therefore mutates the root `MSA`'s cache (and is visible through the root and
+every other view sharing that column). Materializing with `MSA(msav)` recomputes
+fresh caches from the selected sequences instead. See [`get_base_count`](@ref)
+for the full mutability/view contract.
 """
 struct MSAView{P<:AbstractMSA} <: AbstractMSA
     parent::P
@@ -435,6 +452,40 @@ counts and throw `ArgumentError`; full-height column-sliced views are supported.
 # Returns
 - A vector of 4 floats (A, C, G, T probabilities) for a single position.
 - A matrix view for multiple positions.
+
+# Ownership, mutability and view contract
+
+The returned arrays are **borrowed, zero-copy views of the cached statistics**
+precomputed at `MSA` construction — they are not copies, and no read-only
+wrapper is applied. Specifically:
+
+- `get_base_count(msa::MSA)` returns the internal `msa.base_count` matrix
+  itself (identical object, `===`), so it aliases the whole cache.
+- `get_base_count(msa::MSA, pos)` and `get_base_count(msa::MSA, interval)`
+  return `@view` `SubArray`s whose `parent` is `msa.base_count`.
+- For an `MSAView` (full-height only), every form — including the unindexed
+  call — returns a `@view` `SubArray` into the *root* `MSA`'s `base_count`,
+  offset by the view's first column. It is never the root matrix itself.
+  (Row-sliced views throw `ArgumentError` before any view is made.)
+
+Mutating a returned array or view therefore mutates the cache in place. The
+cache is not recomputed or invalidated, and it is **not** reconciled with the
+underlying sequences: afterwards `get_base_count`/`get_base_var`, `msadepth`,
+`msadet`, `consensus_major`, `consensus_degen`, `dry_msa` and primer
+construction all observe the altered values while `getsequence` still returns
+the original sequences. Writing through a view obtained from an `MSAView`
+mutates the root `MSA`, so it is visible through the root and through every
+other view sharing that column. `MSA(msav)` is the exception that preserves
+isolation: materializing recomputes fresh caches. Internal algorithms only
+read these caches; the mutation hazard is caller-side only.
+
+Call `copy(...)` on the result when you need an independent array that you
+can mutate, or when you need to retain values immune to later writes through
+other accessors. The accessors provide no locking: concurrent read-only use
+is safe only while no caller mutates the cache, and mutating from one task or
+thread while another reads or writes it is a data race. (Parallel bootstrap
+filling during construction writes only fresh local arrays, before the `MSA`
+is published.)
 """
 get_base_count(msa::MSA, pos::Int) = @view msa.base_count[:, pos]
 get_base_count(msa::MSA, interval::UnitRange{Int}) = @view msa.base_count[:, interval]
@@ -462,6 +513,19 @@ get_base_count(msav::MSAView) = get_base_count(msav, 1:length(msav))
 Get bootstrap base frequency variances from an MSA. Row-sliced `MSAView`s are
 not supported for precomputed variances and throw `ArgumentError`; full-height
 column-sliced views are supported.
+
+# Ownership, mutability and view contract
+
+The contract is the same as for [`get_base_count`](@ref), applied to the
+`base_var` cache: `get_base_var(msa::MSA)` returns the internal `msa.base_var`
+matrix itself (`===`), indexed calls on an `MSA` return `@view` `SubArray`s of
+it, and every form on a full-height `MSAView` returns a `@view` `SubArray`
+into the root `MSA`'s `base_var`, offset by the view's columns. The results
+are borrowed and mutable: writing through one mutates the cached variances
+in place (visible via the root and all views sharing the column), desyncs
+them from the sequences, and is never recomputed or invalidated. Use
+`copy(...)` for an independent, mutable result, and do not mutate the cache
+concurrently with other readers or writers — there is no locking.
 """
 get_base_var(msa::MSA, pos::Int) = @view msa.base_var[:, pos]
 get_base_var(msa::MSA, interval::UnitRange{Int}) = @view msa.base_var[:, interval]
